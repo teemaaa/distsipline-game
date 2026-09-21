@@ -35,9 +35,28 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   // Get Telegram Web App data
   useEffect(() => {
-    // Получаем параметры URL
     const urlParams = new URLSearchParams(window.location.search);
-    const urlTelegramId = urlParams.get('telegram_id');
+
+    // Приоритетное определение ID пользователя:
+    const urlTelegramId = urlParams.get("telegram_id") || urlParams.get("auth_tg_id");
+    const realTgId = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+    
+    let effectiveTelegramId = null;
+
+    if (urlTelegramId) {
+      // 1. Если передан в URL - это самый точный ID конкретного клика
+      effectiveTelegramId = String(urlTelegramId);
+      localStorage.setItem("user_telegram_id", effectiveTelegramId);
+      localStorage.setItem("web_user_id", effectiveTelegramId);
+    } else if (realTgId && String(realTgId) !== "12345678") {
+      // 2. Если есть реальный ID от Telegram WebApp
+      effectiveTelegramId = String(realTgId);
+      localStorage.setItem("user_telegram_id", effectiveTelegramId);
+    } else {
+      // 3. Берем сохраненный ранее валидный ID
+      effectiveTelegramId = localStorage.getItem("user_telegram_id") || localStorage.getItem("web_user_id");
+    }
+
 
     const urlAuthTgId = urlParams.get('auth_tg_id');
     const urlUsername = urlParams.get('username');
@@ -59,18 +78,22 @@ export function UserProvider({ children }: { children: ReactNode }) {
     // 4. Заглушка для разработки
 
     // 1. Приоритет #1: Нативный Telegram Web App (игнорируем любые левые параметры из URL)
-    const tgUserId = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+    const tgUserId = window?.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+    if (tgUserId && String(tgUserId) !== localStorage.getItem("telegram_id")) {
+      localStorage.clear();
+    }
     if (tgUserId) {
       const realId = String(tgUserId);
-      console.log("Авторизован через нативный Telegram WebApp ID:", realId);
+      localStorage.setItem("user_telegram_id", realId);
+      localStorage.setItem("web_user_id", realId);
+      localStorage.setItem("telegram_id", realId);
       setTelegramId(realId);
-      localStorage.setItem('telegram_id', realId);
     }
     // 2. Если открыто вне Telegram (в обычном браузере), смотрим URL параметр
-    else if (urlTelegramId) {
-      console.log("Telegram ID из URL параметра (браузер):", urlTelegramId);
-      setTelegramId(urlTelegramId);
-      localStorage.setItem('telegram_id', urlTelegramId);
+    else if (effectiveTelegramId) {
+      console.log("Telegram ID из URL параметра (браузер):", effectiveTelegramId);
+      setTelegramId(effectiveTelegramId);
+      localStorage.setItem('telegram_id', effectiveTelegramId);
     }
     // 3. Fallback на сохраненный сеанс в браузере
     else if (localStorage.getItem('telegram_id')) {

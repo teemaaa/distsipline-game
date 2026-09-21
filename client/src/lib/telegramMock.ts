@@ -4,23 +4,18 @@
 export function initTelegramEnvironment() {
   if (typeof window === 'undefined') return;
 
-  const isInsideTelegram = !!(window as any).Telegram?.WebApp?.initData;
+  const isInsideTelegram = !!(window.Telegram?.WebApp?.initData || window.location.hash.includes('tgWebAppData') || window.location.search.includes('telegram_id'));
 
   if (!isInsideTelegram) {
     console.log('[Web Migration] Запуск в браузере. Инициализирован mock Telegram WebApp.');
 
-    const defaultUserId = '8215976670';
+    const defaultUserId = null;
     const defaultUsername = 'Backwood_Blunts';
 
     let storedId = localStorage.getItem('web_user_id');
     let storedUsername = localStorage.getItem('web_username');
 
-    if (!storedId) {
-      storedId = defaultUserId;
-      storedUsername = defaultUsername;
-      localStorage.setItem('web_user_id', storedId);
-      localStorage.setItem('web_username', storedUsername);
-    }
+    if (!storedId) { return; }
 
     const mockUser = {
       id: Number(storedId),
