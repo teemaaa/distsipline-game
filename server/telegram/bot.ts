@@ -149,6 +149,54 @@ class TelegramBot {
   ];
 
   private setupCommands() {
+
+    // Обработка кнопки "🌐 Открыть в браузере" из меню
+    this.bot.hears('🌐 Открыть в браузере', async (ctx) => {
+      try {
+        const userId = ctx.from?.id;
+        const username = ctx.from?.username || '';
+        if (!userId) return;
+
+        const webUrl = 'https://bog-distsipliny.ru/game?auth_tg_id=' + userId + '&username=' + encodeURIComponent(username);
+
+        await ctx.reply(
+          '🎮 *Веб-версия «Бог Дисциплины»*\n\nНажмите кнопку ниже, чтобы открыть игру в браузере под вашим аккаунтом:',
+          {
+            parse_mode: 'Markdown',
+            ...Markup.inlineKeyboard([
+              [Markup.button.url('🌐 Открыть в браузере', webUrl)]
+            ])
+          }
+        );
+      } catch (err) {
+        console.error('Ошибка кнопки веб-версии:', err);
+      }
+    });
+
+    // Команда для входа в веб-версию
+    this.bot.command('web', async (ctx) => {
+      try {
+        console.log('[TELEGRAM] Запрос /web от ID:', ctx.from?.id);
+        const userId = ctx.from?.id;
+        const username = ctx.from?.username || '';
+        if (!userId) return;
+
+        const webUrl = 'https://bog-distsipliny.ru/game?auth_tg_id=' + userId + '&username=' + encodeURIComponent(username);
+
+        await ctx.reply(
+          '🎮 *Веб-версия «Бог Дисциплины»*\n\nНажмите кнопку ниже, чтобы открыть игру в браузере под вашим аккаунтом:',
+          {
+            parse_mode: 'Markdown',
+            ...Markup.inlineKeyboard([
+              [Markup.button.url('🌐 Открыть в браузере', webUrl)]
+            ])
+          }
+        );
+      } catch (err) {
+        console.error('Ошибка в /web:', err);
+      }
+    });
+
     this.bot.start(async (ctx) => {
       try {
         console.log(`[TELEGRAM] Получена команда /start от пользователя ID: ${ctx.from.id}`);
@@ -200,6 +248,7 @@ class TelegramBot {
             first_level_demo_days: 7,
             level: user.level === 0 ? 1 : user.level
           });
+
 
           if (vipCode.startsWith("vip_pass_")) {
             await db.execute(

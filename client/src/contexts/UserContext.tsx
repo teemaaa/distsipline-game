@@ -38,6 +38,19 @@ export function UserProvider({ children }: { children: ReactNode }) {
     // Получаем параметры URL
     const urlParams = new URLSearchParams(window.location.search);
     const urlTelegramId = urlParams.get('telegram_id');
+
+    const urlAuthTgId = urlParams.get('auth_tg_id');
+    const urlUsername = urlParams.get('username');
+    if (urlAuthTgId) {
+      localStorage.setItem('web_user_id', urlAuthTgId);
+      if (urlUsername) localStorage.setItem('web_username', urlUsername);
+      if (window.Telegram?.WebApp?.initDataUnsafe?.user) {
+        window.Telegram.WebApp.initDataUnsafe.user.id = Number(urlAuthTgId);
+        if (urlUsername) window.Telegram.WebApp.initDataUnsafe.user.username = urlUsername;
+      }
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
     
     // Приоритет получения telegram_id:
     // 1. Из URL параметра (при открытии из Telegram бота)

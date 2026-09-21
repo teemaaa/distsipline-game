@@ -33,6 +33,8 @@ function Router() {
           <MainLayout>
             <Switch>
               <Route path="/" component={TasksPage} />
+              <Route path="/game" component={TasksPage} />
+              <Route path="/app" component={TasksPage} />
               <Route path="/video-messages" component={VideoMessagesPage} />
               <Route path="/profile" component={ProfilePage} />
               <Route path="/rules" component={RulesPage} />

@@ -519,7 +519,7 @@ export default function ShopPage() {
 
   if (!user) {
     return (
-      <div className="flex justify-center items-center h-[80vh]">
+      <div className="w-full flex justify-center py-4 px-2 flex justify-center items-center h-[80vh] max-w-xl mx-auto">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
         <span className="ml-2">Загрузка...</span>
       </div>
@@ -527,15 +527,15 @@ export default function ShopPage() {
   }
 
   return (
-    <div className="container max-w-6xl mx-auto py-6">
-      <div className="grid gap-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+    <div className="w-full max-w-xl mx-auto py-6 px-4 flex flex-col items-center gap-6">
+      <div className="flex flex-col items-center w-full gap-6">
+        <div className="flex flex-col items-center w-full gap-6">
           
 
           {/* Shop Items */}
-          <Card>
+          <Card className="w-full max-w-xl mx-auto shadow-lg">
             <CardHeader>
-              <CardTitle className="flex items-center gap-2">
+              <CardTitle className="flex items-center gap-2 mx-auto max-w-2xl">
                 <Gift className="h-5 w-5" />
                 Магазин
               </CardTitle>
@@ -550,7 +550,7 @@ export default function ShopPage() {
                 </TabsList>
 
                 <TabsContent value="emojis" className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="flex flex-col items-center w-full gap-6">
                     {SHOP_EMOJIS.map((emoji) => (
                       <Card key={emoji.id} className="overflow-hidden">
                         <CardHeader className="p-4">
@@ -584,7 +584,7 @@ export default function ShopPage() {
                 </TabsContent>
 
                 <TabsContent value="badges" className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="flex flex-col items-center w-full gap-6">
                     {SHOP_BADGES.map((badge) => (
                       <Card key={badge.id} className="overflow-hidden">
                         <CardHeader className="p-4">
@@ -619,7 +619,7 @@ export default function ShopPage() {
                   </div>
                 </TabsContent>
                 <TabsContent value="special" className="space-y-4">
-                  {/*<Card className="overflow-hidden mb-4">*/}
+                  {/*<Card className="overflow-hidden mb-4 max-w-xl w-full mx-auto shadow-lg">*/}
                   {/*  <CardHeader className="pb-3">*/}
                   {/*    <CardTitle className="text-xl flex items-center gap-2">*/}
                   {/*      <Crown className="h-6 w-6 text-yellow-500" />*/}
@@ -801,7 +801,7 @@ export default function ShopPage() {
         </div>
 
         {/* Balance Overview Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
+        <div className="flex flex-col items-center w-full gap-6">
         {/*  <Card>*/}
         {/*    <CardHeader className="pb-2">*/}
         {/*      <CardTitle className="text-lg">Баланс</CardTitle>*/}
@@ -838,7 +838,7 @@ export default function ShopPage() {
         {/*    </CardContent>*/}
         {/*  </Card>*/}
 
-          <Card>
+          <div className="w-full flex justify-center"><div className="w-full max-w-xl"><Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-lg">Монеты</CardTitle>
               <CardDescription>Ваши игровые монеты</CardDescription>
@@ -849,7 +849,7 @@ export default function ShopPage() {
                 <span className="text-3xl font-bold">{user?.coins || 0}</span>
               </div>
             </CardContent>
-          </Card>
+          </Card></div></div>
         </div>
       </div>
     </div>

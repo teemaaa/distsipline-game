@@ -173,7 +173,7 @@ export default function MainLayout({ children }: MainLayoutProps) {
 
           {/* Mobile header with menu button */}
           <div className="flex flex-col flex-1 h-screen overflow-hidden">
-            <header className="md:hidden flex items-center px-4 h-16 bg-card border-b">
+            <header className="flex items-center px-4 h-16 bg-card border-b">
               {location !== '/admin' && <button
                   onClick={() => setIsSidebarOpen(!isSidebarOpen)}
                   className="p-2 hover:bg-accent rounded-lg"

@@ -81,7 +81,7 @@ export default function DuelsPage() {
                       Рейтинги
                   </Button>
               </div>
-              <Button className="mt-3" style={{width:"100%"}} onClick={() => setIsAddDuelModalOpen(true)}>
+              <Button className="mt-0 w-auto px-5" onClick={() => setIsAddDuelModalOpen(true)}>
                   <Plus className="mr-2 h-4 w-4"/>
                   Создать дуэль
               </Button></>

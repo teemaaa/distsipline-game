@@ -76,9 +76,27 @@ export function serveStatic(app: Express) {
     );
   }
 
-  app.use(express.static(distPath));
+  // 1. Главная страница - всегда лендинг
+  app.get("/", (_req, res) => {
+    res.sendFile(path.resolve(distPath, "landing.html"));
+  });
+  app.get("/landing", (_req, res) => {
+    res.sendFile(path.resolve(distPath, "landing.html"));
+  });
+  app.get("/start", (_req, res) => {
+    res.sendFile(path.resolve(distPath, "landing.html"));
+  });
 
-  // for landing page
+  // 2. Статика без авто-индекса index.html
+  app.use(express.static(distPath, { index: false }));
+
+  // Главная страница - лендинг с приветственным текстом
+  app.get("/", (_req, res) => {
+    res.sendFile(path.resolve(distPath, "landing.html"));
+  });
+  app.get("/landing", (_req, res) => {
+    res.sendFile(path.resolve(distPath, "landing.html"));
+  });
   app.get("/start", (_req, res) => {
     res.sendFile(path.resolve(distPath, "landing.html"));
   });
