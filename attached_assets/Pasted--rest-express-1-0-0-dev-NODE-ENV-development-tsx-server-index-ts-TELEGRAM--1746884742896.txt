@@ -1,0 +1,77 @@
+
+> rest-express@1.0.0 dev
+> NODE_ENV=development tsx server/index.ts
+
+[TELEGRAM] Бот успешно инициализирован
+1:40:45 PM [express] serving on port 5000
+Инициализация Telegram сервисов...
+1:40:45 PM [telegram] Инициализация Telegram сервисов...
+1:40:45 PM [express] Запущена задача автоматического закрытия дуэлей
+1:40:45 PM [express] Запущены запланированные задачи для уведомлений
+[TELEGRAM] Бот @game_goddicipline_bot готов к работе
+1:40:52 PM [express] GET /api/users/123456789 304 in 372ms :: {"skipLevelReset":true,"telegram_id":"…
+1:40:52 PM [express] GET /api/users 200 in 17ms
+1:40:52 PM [express] GET /api/users/123456789/tasks 304 in 95ms :: [{"id":103,"userId":"123456789","…
+1:40:52 PM [express] GET /api/users 200 in 14ms
+1:40:52 PM [express] GET /api/game-levels 304 in 76ms :: [{"id":1,"level":1,"name":"Новичок","descri…
+1:40:54 PM [express] GET /api/users 200 in 9ms
+1:41:25 PM [express] GET /api/users 200 in 13ms
+1:41:43 PM [express] GET /api/users 200 in 8ms
+1:45:00 PM [cron] Проверка задач для напоминаний в 2025-05-10T13:45:00.243Z
+[TELEGRAM] Ошибка при отправке уведомления с кнопкой пользователю 123456789: TelegramError: 400: Bad Request: chat not found
+    at Telegram.callApi (/home/runner/workspace/node_modules/telegraf/lib/core/network/client.js:315:19)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async TelegramBot.sendNotificationWithCompleteButton (/home/runner/workspace/server/telegram/bot.ts:399:7)
+    at async NotificationService.sendNotificationWithCompleteButton (/home/runner/workspace/server/telegram/notifications.ts:18:14)
+    at async Task.cron.schedule.timezone (/home/runner/workspace/server/telegram/scheduled-tasks.ts:116:27) {
+  response: {
+    ok: false,
+    error_code: 400,
+    description: 'Bad Request: chat not found'
+  },
+  on: {
+    method: 'sendMessage',
+    payload: {
+      chat_id: '123456789',
+      parse_mode: 'Markdown',
+      reply_markup: [Object],
+      text: '⏰ *Напоминание о задаче*\n' +
+        '\n' +
+        'До выполнения задачи "Тестовая задача для проверки кнопки Выполнить" осталось -8565 минут.\n' +
+        'Не забудьте выполнить её вовремя!'
+    }
+  }
+}
+[TELEGRAM] Ошибка при отправке уведомления с кнопкой пользователю 123456789: TelegramError: 400: Bad Request: chat not found
+    at Telegram.callApi (/home/runner/workspace/node_modules/telegraf/lib/core/network/client.js:315:19)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async TelegramBot.sendNotificationWithCompleteButton (/home/runner/workspace/server/telegram/bot.ts:399:7)
+    at async NotificationService.sendNotificationWithCompleteButton (/home/runner/workspace/server/telegram/notifications.ts:18:14)
+    at async Task.cron.schedule.timezone (/home/runner/workspace/server/telegram/scheduled-tasks.ts:116:27) {
+  response: {
+    ok: false,
+    error_code: 400,
+    description: 'Bad Request: chat not found'
+  },
+  on: {
+    method: 'sendMessage',
+    payload: {
+      chat_id: '123456789',
+      parse_mode: 'Markdown',
+      reply_markup: [Object],
+      text: '⏰ *Напоминание о задаче*\n' +
+        '\n' +
+        'До выполнения задачи "Плал" осталось -5489 минут.\n' +
+        'Не забудьте выполнить её вовремя!'
+    }
+  }
+}
+1:45:05 PM [express] GET /api/users 200 in 8ms
+1:45:05 PM [express] GET /api/users/123456789/tasks 304 in 81ms :: [{"id":103,"userId":"123456789","…
+1:45:07 PM [vite] hmr update /src/pages/WalletPage.tsx, /src/index.css?v=ZTJAY2lYlM2AwfZ66S4lV
+1:45:13 PM [express] GET /api/users/123456789/emojis 304 in 88ms :: [{"id":6,"userId":"123456789","e…
+1:45:13 PM [express] GET /api/users/123456789/badges 304 in 313ms :: [{"id":3,"userId":"123456789","…
+Error creating withdrawal payout: ReferenceError: yookassa is not defined
+    at <anonymous> (/home/runner/workspace/server/routes.ts:4700:28)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+1:45:21 PM [express] POST /api/users/123456789/wallet/withdraw 500 in 161ms :: {"message":"Ошибка пр…

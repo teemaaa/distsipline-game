@@ -1,0 +1,294 @@
+import express, { Router, type Express, Request, Response } from "express";
+import { createServer, type Server } from "http";
+import { WebSocketServer, WebSocket } from 'ws';
+import { storage } from "./storage";
+import { z } from "zod";
+import { ZodError } from "zod";
+import { 
+  insertUserSchema, insertTaskSchema, insertGameLevelSchema, 
+  insertUserGameProgressSchema, insertDuelSchema,
+  insertRatingSeasonSchema, insertUserRatingSchema, insertTeamRatingSchema,
+  insertWallpaperSchema, insertUserWallpaperSchema,
+  insertUserEmojiSchema, insertUserBadgeSchema, insertFullGamePurchaseSchema,
+  insertWalletTransactionSchema
+} from "@shared/schema";
+import yookassa from './yookassa';
+
+export async function registerRoutes(app: Express): Promise<Server> {
+  const apiRouter = Router();
+
+  // Error handling middleware
+  const handleError = (res: express.Response, error: unknown) => {
+    console.error("API Error:", error);
+    if (error instanceof ZodError) {
+      return res.status(400).json({ 
+        message: "Validation error", 
+        errors: error.errors 
+      });
+    }
+    return res.status(500).json({ message: "Internal server error" });
+  };
+
+  // Проверка статуса платежа
+  apiRouter.get("/check-payment/:paymentId", async (req, res) => {
+    try {
+      const { paymentId } = req.params;
+      
+      if (!paymentId) {
+        return res.status(400).json({ message: "Требуется указать ID платежа" });
+      }
+
+      const paymentData = await yookassa.getPayment(paymentId);
+      console.log('Payment data from YooKassa:', JSON.stringify(paymentData, null, 2));
+      
+      // Проверяем наличие метаданных
+      const metadata = paymentData.metadata || {};
+      const userId = metadata.userId;
+      const paymentType = metadata.type;
+      
+      // Если у нас нет ID пользователя в метаданных, возвращаем ошибку или просто статус платежа
+      if (!userId) {
+        console.warn('PaymentId', paymentId, 'has no userId in metadata');
+        return res.json({ 
+          status: paymentData.status,
+          amount: paymentData.amount,
+          description: paymentData.description,
+          paid: paymentData.paid,
+          metadata: metadata
+        });
+      }
+      
+      if (paymentData.status === 'succeeded') {
+        // Если платеж успешен и ранее не обработан, обновляем состояние в БД
+        try {
+          // Проверяем, был ли этот платеж уже обработан ранее
+          const existingTransactions = await storage.getUserWalletTransactions(userId);
+          const alreadyProcessed = existingTransactions.some(t => t.transaction_id === paymentId);
+          
+          if (!alreadyProcessed) {
+            // Обрабатываем платеж в зависимости от типа
+            if (paymentType === 'deposit') {
+              // Добавляем средства на счет пользователя
+              await storage.depositToWallet(
+                userId,
+                Number(paymentData.amount.value),
+                "Пополнение через ЮКассу",
+                paymentId
+              );
+              
+              console.log(`Wallet deposited: ${paymentData.amount.value} руб. for user ${userId}`);
+            } else if (paymentType === 'withdraw') {
+              // Списываем средства со счета пользователя
+              await storage.withdrawFromWallet(
+                userId,
+                Number(paymentData.amount.value),
+                "Вывод средств через ЮКассу",
+                paymentId
+              );
+              
+              console.log(`Wallet withdrawal: ${paymentData.amount.value} руб. for user ${userId}`);
+            } else if (paymentType === 'full_game') {
+              // Добавляем запись о покупке полной версии игры с суммой платежа и ID транзакции
+              await storage.addFullGamePurchase({
+                userId: userId,
+                amount: Number(paymentData.amount.value),
+                transaction_id: paymentId
+              });
+              
+              console.log(`Full game purchased by user ${userId} for ${paymentData.amount.value} руб.`);
+            } else {
+              console.warn(`Unknown payment type: ${paymentType} for paymentId ${paymentId}`);
+            }
+          } else {
+            console.log(`Payment ${paymentId} already processed, skipping`);
+          }
+        } catch (dbError) {
+          console.error('Error processing successful payment:', dbError);
+        }
+      }
+      
+      return res.json({ 
+        status: paymentData.status,
+        amount: paymentData.amount,
+        description: paymentData.description,
+        paid: paymentData.paid,
+        metadata: metadata
+      });
+    } catch (error) {
+      console.error('Error checking YooKassa payment status:', error);
+      handleError(res, error);
+    }
+  });
+
+  // Маршрут для создания платежа в YooKassa и перенаправления пользователя на страницу оплаты
+  apiRouter.post("/create-payment", async (req, res) => {
+    try {
+      const { amount, description, metadata, telegramId } = req.body;
+      
+      if (!amount || !telegramId) {
+        return res.status(400).json({ 
+          success: false, 
+          message: "Требуется указать сумму и ID пользователя" 
+        });
+      }
+      
+      // Создаем платеж в YooKassa
+      const paymentData = await yookassa.createPayment({
+        amount: Number(amount),
+        description: description || `Оплата на сумму ${amount} руб.`,
+        metadata: {
+          userId: telegramId,
+          ...metadata
+        },
+        return_url: `${req.protocol}://${req.get('host')}/result`
+      });
+      
+      return res.json({ 
+        success: true, 
+        paymentId: paymentData.id,
+        confirmationUrl: paymentData.confirmation.confirmation_url
+      });
+    } catch (error) {
+      console.error('Error creating YooKassa payment:', error);
+      handleError(res, error);
+    }
+  });
+
+  // Маршрут для запроса на вывод средств
+  apiRouter.post("/withdraw-funds", async (req, res) => {
+    try {
+      const { amount, description, telegramId } = req.body;
+      
+      if (!amount || !telegramId) {
+        return res.status(400).json({ 
+          success: false, 
+          message: "Требуется указать сумму и ID пользователя" 
+        });
+      }
+      
+      // Проверяем, достаточно ли средств на счету пользователя
+      const user = await storage.getUserByTelegramId(telegramId);
+      if (!user) {
+        return res.status(404).json({ 
+          success: false, 
+          message: "Пользователь не найден" 
+        });
+      }
+      
+      if (user.rubles < Number(amount)) {
+        return res.status(400).json({ 
+          success: false, 
+          message: "Недостаточно средств на счету" 
+        });
+      }
+      
+      // Создаем запрос на вывод средств через ЮКассу
+      try {
+        // Создаем платеж в YooKassa для вывода средств
+        const paymentData = await yookassa.createPayment({
+          amount: Number(amount),
+          description: description || `Вывод средств на сумму ${amount} руб.`,
+          metadata: {
+            userId: telegramId,
+            type: 'withdraw'
+          },
+          return_url: `${req.protocol}://${req.get('host')}/result`
+        });
+        
+        if (paymentData && paymentData.id) {
+          // Спишем средства с кошелька пользователя при успешной оплате
+          // Это будет выполнено в check-payment для идемпотентной обработки
+          return res.json({ 
+            success: true, 
+            paymentId: paymentData.id,
+            confirmationUrl: paymentData.confirmation.confirmation_url
+          });
+        } else {
+          return res.status(500).json({ message: "Не удалось создать выплату" });
+        }
+      } catch (error) {
+        console.error('Error creating YooKassa payout:', error);
+        return res.status(500).json({ 
+          success: false, 
+          message: "Ошибка при создании выплаты", 
+          error: error.message 
+        });
+      }
+    } catch (error) {
+      console.error('Error processing withdrawal request:', error);
+      handleError(res, error);
+    }
+  });
+
+  // Register the API router with prefix
+  app.use("/api", apiRouter);
+
+  const httpServer = createServer(app);
+
+  // Настройка веб-сокетов для обновления данных в реальном времени
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+
+  // Подключения пользователей по telegramId
+  const connections = new Map<string, WebSocket[]>();
+
+  wss.on('connection', (ws: WebSocket) => {
+    // Идентификатор подключения не установлен до получения сообщения
+    let clientId: string | null = null;
+
+    ws.on('message', (message: any) => {
+      try {
+        const data = JSON.parse(message.toString());
+
+        // Обработка идентификации пользователя
+        if (data.type === 'identify' && data.telegramId) {
+          clientId = data.telegramId;
+
+          if (clientId) {
+            // Сохраняем подключение пользователя
+            if (!connections.has(clientId)) {
+              connections.set(clientId, []);
+            }
+            const userConnections = connections.get(clientId);
+            if (userConnections) {
+              userConnections.push(ws);
+            }
+          }
+
+          // Подтверждаем успешное подключение
+          ws.send(JSON.stringify({ type: 'connection_successful', message: 'Подключено к серверу' }));
+        }
+      } catch (err) {
+        console.error('Ошибка при обработке сообщения WebSocket:', err);
+      }
+    });
+
+    // Обработка закрытия подключения
+    ws.on('close', () => {
+      if (clientId) {
+        // Удаляем подключение из списка подключений пользователя
+        const userConnections = connections.get(clientId) || [];
+        const index = userConnections.indexOf(ws);
+        if (index !== -1) {
+          userConnections.splice(index, 1);
+        }
+
+        // Если у пользователя больше нет подключений, удаляем запись
+        if (userConnections.length === 0) {
+          connections.delete(clientId);
+        }
+      }
+    });
+  });
+
+  // Создаем функцию для отправки уведомлений пользователям
+  const notifyUser = (telegramId: string, data: any) => {
+    const userConnections = connections.get(telegramId) || [];
+    userConnections.forEach((ws) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(data));
+      }
+    });
+  };
+
+  return httpServer;
+}

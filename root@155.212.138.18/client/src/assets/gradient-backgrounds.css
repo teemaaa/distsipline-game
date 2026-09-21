@@ -1,0 +1,32 @@
+/* Градиентные фоны для приложения */
+
+.light-green-gradient {
+  background: linear-gradient(135deg, #c9f7ca 0%, #70e280 100%);
+}
+
+.blue-purple-gradient {
+  background: linear-gradient(135deg, #5a9bff 0%, #a066ff 100%);
+}
+
+.pink-gradient {
+  background: linear-gradient(135deg, #ffbad3 0%, #ff80ab 100%);
+}
+
+/* Градиенты для превью */
+.light-green-gradient-preview {
+  background: linear-gradient(135deg, #c9f7ca 0%, #70e280 100%);
+  width: 100%;
+  height: 100%;
+}
+
+.blue-purple-gradient-preview {
+  background: linear-gradient(135deg, #5a9bff 0%, #a066ff 100%);
+  width: 100%;
+  height: 100%;
+}
+
+.pink-gradient-preview {
+  background: linear-gradient(135deg, #ffbad3 0%, #ff80ab 100%);
+  width: 100%;
+  height: 100%;
+}

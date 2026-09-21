@@ -1,0 +1,9 @@
+node_modules
+dist
+.env
+.DS_Store
+server/public
+server/uploads
+server/telegram/uploads
+vite.config.ts.*
+*.tar.gz

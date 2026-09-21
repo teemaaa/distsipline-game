@@ -1,0 +1,86 @@
+Вот пример кода для интеграции Robokassa с использованием TypeScript и React (TSX). В этом примере мы создаем страницу, на которой пользователь может перейти к оплате через Robokassa.
+Установим необходимые зависимости:
+npm install axios
+Создадим компонент с кнопкой оплаты, которая будет отправлять запрос на сервер для получения параметров платежа от Robokassa.
+import React, { useState } from 'react';
+import axios from 'axios';
+
+const PaymentPage: React.FC = () => {
+  const [paymentUrl, setPaymentUrl] = useState<string | null>(null);
+
+  const handlePayment = async () => {
+    try {
+      // Здесь обращаемся к вашему серверу, который генерирует параметры для Robokassa
+      const response = await axios.post('/api/get-payment-url', {
+        amount: 100, // Сумма для оплаты
+        orderId: Date.now(), // Уникальный ID заказа
+      });
+
+      if (response.data && response.data.paymentUrl) {
+        setPaymentUrl(response.data.paymentUrl);
+      } else {
+        alert('Ошибка при получении данных для платежа');
+      }
+    } catch (error) {
+      console.error('Ошибка при вызове API:', error);
+      alert('Ошибка при создании ссылки для платежа');
+    }
+  };
+
+  return (
+    <div>
+      <h1>Оплата через Robokassa</h1>
+      <button onClick={handlePayment}>Перейти к оплате</button>
+
+      {paymentUrl && (
+        <div>
+          <p>Перейдите по ссылке для оплаты:</p>
+          <a href={paymentUrl} target="_blank" rel="noopener noreferrer">
+            Оплатить сейчас
+          </a>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default PaymentPage;
+На серверной стороне (например, с использованием Node.js и Express) нужно генерировать параметры для Robokassa. Пример кода для сервера:
+import express from 'express';
+import crypto from 'crypto';
+
+const app = express();
+const port = 3000;
+
+app.use(express.json());
+
+// Примерный секретный ключ и логин Robokassa
+const robokassaLogin = 'your_robokassa_login';
+const robokassaSecret = 'your_robokassa_secret';
+
+// Эндпоинт для получения URL оплаты
+app.post('/api/get-payment-url', (req, res) => {
+  const { amount, orderId } = req.body;
+
+  const signature = generateSignature(amount, orderId);
+  const paymentUrl = `https://auth.robokassa.ru/Merchant/Index.aspx?MerchantLogin=${robokassaLogin}&OutSum=${amount}&InvId=${orderId}&SignatureValue=${signature}&IncCurrLabel=RUB`;
+
+  res.json({ paymentUrl });
+});
+
+// Функция для генерации подписи
+const generateSignature = (amount: number, orderId: number): string => {
+  const str = ${robokassaLogin}:${amount}:${orderId}:${robokassaSecret};
+  return crypto.createHash('md5').update(str).digest('hex').toUpperCase();
+};
+
+app.listen(port, () => {
+  console.log(`Server is running on http://localhost:${port}`);
+});
+Пояснения:
+Frontend: В React компоненте мы создаем кнопку, при нажатии на которую отправляется запрос на сервер, который возвращает URL для оплаты через Robokassa. Этот URL отображается пользователю, и он может перейти по ссылке для завершения оплаты.
+Backend: На сервере мы генерируем URL для Robokassa с использованием логина, суммы и уникального ID заказа. Для этого используется хэширование MD5 с помощью секретного ключа.
+Настройки:
+Замените your_robokassa_login и your_robokassa_secret на реальные данные из вашего аккаунта Robokassa.
+Параметры (amount, orderId) должны передаваться с клиента (frontend) на сервер (backend).
+Таким образом, пользователь сможет перейти на страницу Robokassa для завершения оплаты.

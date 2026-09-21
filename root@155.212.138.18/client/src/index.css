@@ -1,0 +1,102 @@
+@import './assets/gradient-backgrounds.css';
+@import '../../node_modules/react-datepicker/dist/react-datepicker.css';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply font-sans antialiased text-foreground;
+    background-color: #d9efff;
+  }
+  
+  html, body {
+    @apply overflow-x-hidden;
+  }
+}
+
+/* Responsive Styles */
+@layer components {
+  /* Container for all pages */
+  .page-container {
+    @apply max-w-7xl mx-auto px-4 sm:px-6 md:px-8;
+  }
+
+  /* Responsive grid layouts */
+  .grid-cards {
+    @apply grid gap-4 sm:gap-6 
+      grid-cols-1 
+      sm:grid-cols-2 
+      lg:grid-cols-3 
+      xl:grid-cols-4;
+  }
+
+  .grid-cards-dense {
+    @apply grid gap-4
+      grid-cols-2
+      sm:grid-cols-3
+      md:grid-cols-4
+      lg:grid-cols-5
+      xl:grid-cols-6;
+  }
+
+  /* Responsive text */
+  .text-adaptive {
+    @apply text-sm sm:text-base;
+  }
+
+  .heading-adaptive {
+    @apply text-xl sm:text-2xl md:text-3xl font-bold;
+  }
+
+  /* Responsive spacing */
+  .section-padding {
+    @apply p-4 sm:p-6 md:p-8;
+  }
+
+  .card-padding {
+    @apply p-3 sm:p-4 md:p-5;
+  }
+
+  /* Responsive flex layouts */
+  .flex-responsive {
+    @apply flex flex-col sm:flex-row gap-4;
+  }
+
+  /* Responsive images */
+  .img-responsive {
+    @apply w-full h-auto object-cover;
+  }
+
+  /* Card layout for responsive grids */
+  .card-grid {
+    @apply grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6;
+  }
+  
+  /* Responsive typography */
+  .title-lg {
+    @apply text-2xl sm:text-3xl font-bold;
+  }
+  
+  .title-md {
+    @apply text-xl sm:text-2xl font-semibold;
+  }
+  
+  .title-sm {
+    @apply text-lg sm:text-xl font-medium;
+  }
+  
+  /* Button sizes for mobile optimization */
+  .btn-responsive {
+    @apply px-3 py-2 sm:px-4 sm:py-2 text-sm sm:text-base;
+  }
+  
+  /* Form elements responsive sizing */
+  .form-container {
+    @apply w-full max-w-md sm:max-w-lg md:max-w-xl mx-auto;
+  }
+}

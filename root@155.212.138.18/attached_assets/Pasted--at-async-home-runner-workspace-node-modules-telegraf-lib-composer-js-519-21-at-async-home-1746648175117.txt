@@ -1,0 +1,127 @@
+    at async /home/runner/workspace/node_modules/telegraf/lib/composer.js:519:21
+    at async /home/runner/workspace/node_modules/telegraf/lib/session.js:104:13 {
+  length: 198,
+  severity: 'ERROR',
+  code: '23505',
+  detail: 'Key (telegram_id)=(5914094717) already exists.',
+  hint: undefined,
+  position: undefined,
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: 'public',
+  table: 'users',
+  column: undefined,
+  dataType: undefined,
+  constraint: 'users_pkey',
+  file: 'nbtinsert.c',
+  line: '666',
+  routine: '_bt_check_unique'
+}
+[TELEGRAM] Ошибка при создании пользователя: error: duplicate key value violates unique constraint "users_pkey"
+    at file:///home/runner/workspace/node_modules/@neondatabase/serverless/index.mjs:1345:74
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async NeonPreparedQuery.execute (/home/runner/workspace/node_modules/src/neon-serverless/session.ts:102:18)
+    at async DatabaseStorage.createUser (/home/runner/workspace/server/storage.ts:216:25)
+    at async <anonymous> (/home/runner/workspace/server/telegram/bot.ts:107:22)
+    at async execute (/home/runner/workspace/node_modules/telegraf/lib/composer.js:518:17)
+    at async /home/runner/workspace/node_modules/telegraf/lib/composer.js:519:21
+    at async execute (/home/runner/workspace/node_modules/telegraf/lib/composer.js:518:17)
+    at async /home/runner/workspace/node_modules/telegraf/lib/composer.js:519:21
+    at async /home/runner/workspace/node_modules/telegraf/lib/session.js:104:13 {
+  length: 198,
+  severity: 'ERROR',
+  code: '23505',
+  detail: 'Key (telegram_id)=(5914094717) already exists.',
+  hint: undefined,
+  position: undefined,
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: 'public',
+  table: 'users',
+  column: undefined,
+  dataType: undefined,
+  constraint: 'users_pkey',
+  file: 'nbtinsert.c',
+  line: '666',
+  routine: '_bt_check_unique'
+}
+7:54:20 PM [telegram] Ошибка при создании пользователя: error: duplicate key value violates unique constraint "users_pkey"
+[STORAGE] Пользователь создан успешно: 5914094717
+[STORAGE] Стандартные обои добавлены пользователю: 5914094717
+[TELEGRAM] Пользователь успешно создан: {"skipLevelReset":false,"telegram_id":"5914094717","username":"skyavila76","level":1,"days_completed":0,"coins":50,"nickname":"V","language":"ru","earned_points":0,"rubles":0,"notifications_enabled":false,"notifications_settings":{},"medals":[],"consecutive_days":0,"referral_code":"5914094717_9mapmd","referred_by":null,"notification_time":30,"current_wallpaper_id":null,"custom_wallpaper_enabled":false,"allLevelsUnlocked":false,"is_great":false,"custom_wallpaper_url":null,"avatar_url":null}
+[TELEGRAM] Ошибка при регистрации пользователя: error: duplicate key value violates unique constraint "users_pkey"
+    at file:///home/runner/workspace/node_modules/@neondatabase/serverless/index.mjs:1345:74
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async NeonPreparedQuery.execute (/home/runner/workspace/node_modules/src/neon-serverless/session.ts:102:18)
+    at async DatabaseStorage.createUser (/home/runner/workspace/server/storage.ts:216:25)
+    at async <anonymous> (/home/runner/workspace/server/telegram/bot.ts:107:22)
+    at async execute (/home/runner/workspace/node_modules/telegraf/lib/composer.js:518:17)
+    at async /home/runner/workspace/node_modules/telegraf/lib/composer.js:519:21
+    at async execute (/home/runner/workspace/node_modules/telegraf/lib/composer.js:518:17)
+    at async /home/runner/workspace/node_modules/telegraf/lib/composer.js:519:21
+    at async /home/runner/workspace/node_modules/telegraf/lib/session.js:104:13 {
+  length: 198,
+  severity: 'ERROR',
+  code: '23505',
+  detail: 'Key (telegram_id)=(5914094717) already exists.',
+  hint: undefined,
+  position: undefined,
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: 'public',
+  table: 'users',
+  column: undefined,
+  dataType: undefined,
+  constraint: 'users_pkey',
+  file: 'nbtinsert.c',
+  line: '666',
+  routine: '_bt_check_unique'
+}
+7:54:20 PM [telegram] Ошибка при регистрации пользователя: error: duplicate key value violates unique constraint "users_pkey"
+Обновление баланса монет для 5914094717: { 'текущий_баланс': 50, 'добавлено_монет': 50, 'новый_баланс': 100 }
+Ошибка при обновлении достижений, связанных с coins: error: syntax error at or near "="
+    at file:///home/runner/workspace/node_modules/@neondatabase/serverless/index.mjs:1345:74
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async NeonPreparedQuery.execute (/home/runner/workspace/node_modules/src/neon-serverless/session.ts:102:18)
+    at async DatabaseStorage.updateEconomicAchievements (/home/runner/workspace/server/storage.ts:3725:36) {
+  length: 91,
+  severity: 'ERROR',
+  code: '42601',
+  detail: undefined,
+  hint: undefined,
+  position: '117',
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: undefined,
+  table: undefined,
+  column: undefined,
+  dataType: undefined,
+  constraint: undefined,
+  file: 'scan.l',
+  line: '1244',
+  routine: 'scanner_yyerror'
+}
+[TELEGRAM] Активность о регистрации создана для пользователя: 5914094717
+7:59:08 PM [express] GET /api/users/123456789 304 in 931ms :: {"skipLevelReset":true,"telegram_id":"…
+7:59:08 PM [express] GET /api/users 200 in 14ms
+7:59:08 PM [express] GET /api/users/123456789/tasks 304 in 77ms :: [{"id":103,"userId":"123456789","…
+7:59:08 PM [express] GET /api/users 200 in 7ms
+7:59:08 PM [express] GET /api/game-levels 304 in 63ms :: [{"id":1,"level":1,"name":"Новичок","descri…
+7:59:09 PM [express] GET /api/users 200 in 6ms
+7:59:13 PM [express] GET /api/users/123456789/achievements 304 in 277ms :: [{"id":9,"userId":"123456…
+7:59:13 PM [express] GET /api/users/123456789/badges 304 in 304ms :: [{"id":3,"userId":"123456789","…
+7:59:40 PM [express] GET /api/users/123456789/emojis 304 in 270ms :: [{"id":6,"userId":"123456789","…
+Error creating withdrawal payout: ReferenceError: yookassa is not defined
+    at <anonymous> (/home/runner/workspace/server/routes.ts:4622:28)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+8:00:00 PM [express] POST /api/users/123456789/wallet/withdraw 500 in 319ms :: {"message":"Ошибка пр…
+8:00:00 PM [cron] Запуск автоматической проверки закрытия дуэлей
+8:00:00 PM [cron] Нет дуэлей для автоматического закрытия
+Error creating withdrawal payout: ReferenceError: yookassa is not defined
+    at <anonymous> (/home/runner/workspace/server/routes.ts:4622:28)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+8:02:24 PM [express] POST /api/users/123456789/wallet/withdraw 500 in 2829ms :: {"message":"Ошибка п…

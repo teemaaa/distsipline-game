@@ -1,0 +1,32 @@
+Для корректной интеграции платёжной формы Robokassa на ваш сайт рекомендуется избегать использования document.write, так как этот метод может вызывать проблемы с загрузкой страницы и нарушать работу современных браузеров и фреймворков. Вместо этого, следует использовать более безопасные и современные методы вставки элементов на страницу.( (https://docs.robokassa.ru/?utm_source=chatgpt.com)docs.robokassa.ru (https://docs.robokassa.ru/?utm_source=chatgpt.com)) (https://docs.robokassa.ru/?utm_source=chatgpt.com)
+
+✅ Рекомендованный способ вставки формы Robokassa через JavaScript
+<div id="robokassa-container"></div>
+<script>
+  const iframe = document.createElement("iframe");
+  iframe.width = "300";
+  iframe.height = "70";
+  iframe.style.border = "0";
+  iframe.style.overflow = "hidden";
+  iframe.style.backgroundColor = "transparent";
+  iframe.allowTransparency = "true";
+  iframe.src = "https://auth.robokassa.ru/Merchant/PaymentForm/FormMS.if?MerchantLogin=admin&OutSum=10000&InvId=896969206&Description=Покупка%20полной%20версии%20игры&SignatureValue=585F74A8BB9901E0859927FF5472A1E2&Shp_userId=1961549934&Shp_type=full_game&IsTest=0&Culture=ru";
+  document.getElementById("robokassa-container").appendChild(iframe);
+</script>
+
+Этот код создаёт iframe и вставляет его в элемент с идентификатором robokassa-container. Такой подход обеспечивает совместимость с современными стандартами веб-разработки и предотвращает возможные ошибки, связанные с использованием document.write.
+
+⚠️ Важные моменты при интеграции Robokassa
+Подпись (SignatureValue): Убедитесь, что значение подписи (SignatureValue) корректно. Оно должно рассчитываться по формуле:
+md5(MerchantLogin:OutSum:InvId:Password1:Shp_userId=...:Shp_type=...)
+
+
+Параметры Shp_* должны быть включены в подпись в том же порядке, в котором они передаются в URL.
+Тестовый режим: Если вы используете тестовый режим (IsTest=1), убедитесь, что в настройках магазина в личном кабинете Robokassa активирован тестовый режим.( (https://smink.ru/documentation/integracii/robokassa/?utm_source=chatgpt.com)Smink (https://smink.ru/documentation/integracii/robokassa/?utm_source=chatgpt.com)) (https://smink.ru/documentation/integracii/robokassa/?utm_source=chatgpt.com)
+Фискализация (54-ФЗ): Если вы обязаны передавать данные для формирования чеков в соответствии с 54-ФЗ, необходимо передавать параметр Receipt в формате JSON, содержащий информацию о товарах и услугах. Этот параметр также должен быть включён в расчёт подписи. ( (https://docs.robokassa.ru/fiscalization/?utm_source=chatgpt.com)docs.robokassa.ru (https://docs.robokassa.ru/fiscalization/?utm_source=chatgpt.com)) (https://docs.robokassa.ru/fiscalization/?utm_source=chatgpt.com)
+Корректность параметров: Убедитесь, что все параметры (MerchantLogin, OutSum, InvId, Description, Shp_userId, Shp_type, IsTest, Culture) передаются корректно и соответствуют настройкам вашего магазина в Robokassa.
+
+📚 Дополнительные ресурсы
+Официальная документация Robokassa: Подробные инструкции по интеграции доступны на сайте Robokassa. ( (https://docs.robokassa.ru/?utm_source=chatgpt.com)docs.robokassa.ru (https://docs.robokassa.ru/?utm_source=chatgpt.com)) (https://docs.robokassa.ru/?utm_source=chatgpt.com)
+Примеры интеграции для различных платформ: Robokassa предоставляет готовые модули и инструкции для популярных CMS и фреймворков, таких как WordPress, OpenCart, 1С-Битрикс и другие. ( (https://robokassa.com/content/devs/?utm_source=chatgpt.com)robokassa.com (https://robokassa.com/content/devs/?utm_source=chatgpt.com))( (https://robokassa.com/content/devs/?utm_source=chatgpt.com)docs.robokassa.ru (https://docs.robokassa.ru/fiscalization/?utm_source=chatgpt.com)) (https://docs.robokassa.ru/fiscalization/?utm_source=chatgpt.com)
+Если вам требуется помощь в расчёте подписи или настройке параметров, пожалуйста, предоставьте необходимые данные (например, Password1), и я помогу вам с этим.

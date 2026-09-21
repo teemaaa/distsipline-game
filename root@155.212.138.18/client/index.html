@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
+    <title>БОГ ДИСЦИПЛИНЫ</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+    <style>
+      .sidebar-link.active {
+        border-left: 4px solid var(--color-primary);
+        background-color: rgba(99, 102, 241, 0.1);
+      }
+
+      .progress-bar-fill {
+        animation: growWidth 1.5s ease-out;
+      }
+
+      @keyframes growWidth {
+        0% { width: 0; }
+        100% { width: var(--fill-width); }
+      }
+
+      .medal {
+        transition: transform 0.3s ease;
+      }
+
+      .medal:hover {
+        transform: scale(1.1);
+      }
+
+      .hover-animation:hover {
+        transform: translateY(-2px);
+        transition: transform 0.3s ease;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <!-- This is a replit script which adds a banner on the top of the page when opened in development mode outside the replit environment -->
+    <script type="text/javascript" src="https://replit.com/public/js/replit-dev-banner.js"></script>
+  </body>
+</html>

@@ -1,0 +1,2412 @@
+import express, { Router, type Express, Request, Response } from "express";
+import { createServer, type Server } from "http";
+import { WebSocketServer, WebSocket } from 'ws';
+import { storage } from "./storage";
+import { z } from "zod";
+import { ZodError } from "zod";
+import { 
+  insertUserSchema, insertTaskSchema, insertGameLevelSchema, 
+  insertUserGameProgressSchema, insertDuelSchema,
+  insertRatingSeasonSchema, insertUserRatingSchema, insertTeamRatingSchema,
+  insertWallpaperSchema, insertUserWallpaperSchema,
+  insertUserEmojiSchema, insertUserBadgeSchema, insertFullGamePurchaseSchema,
+  insertWalletTransactionSchema
+} from "@shared/schema";
+import yookassa from './yookassa';
+
+export async function registerRoutes(app: Express): Promise<Server> {
+  const apiRouter = Router();
+
+  // Error handling middleware
+  const handleError = (res: express.Response, error: unknown) => {
+    console.error("API Error:", error);
+    if (error instanceof ZodError) {
+      return res.status(400).json({ 
+        message: "Validation error", 
+        errors: error.errors 
+      });
+    }
+    return res.status(500).json({ message: "Internal server error" });
+  };
+
+  // User routes
+  apiRouter.get("/users/:telegramId", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const user = await storage.getUserByTelegramId(telegramId);
+
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      return res.json(user);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/users", async (req, res) => {
+    try {
+      const userData = insertUserSchema.parse(req.body);
+      const existingUser = await storage.getUserByTelegramId(userData.telegram_id);
+
+      if (existingUser) {
+        return res.status(409).json({ message: "User already exists" });
+      }
+
+      const newUser = await storage.createUser(userData);
+      return res.status(201).json(newUser);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+
+apiRouter.post("/yookassa", async (req, res) => {
+  //   try {
+  //     const userData = insertUserSchema.parse(req.body);
+  //     const existingUser = await storage.getUserByTelegramId(userData.telegram_id);
+
+  //     if (existingUser) {
+  //       return res.status(409).json({ message: "User already exists" });
+  //     }
+
+  //     const newUser = await storage.createUser(userData);
+  //     return res.status(201).json(newUser);
+  //   } catch (error) {
+  //     handleError(res, error);
+  //   }
+  // });
+
+  apiRouter.patch("/users/:telegramId", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const updateSchema = insertUserSchema.partial().omit({ telegram_id: true });
+      const updates = updateSchema.parse(req.body);
+
+      const updatedUser = await storage.updateUser(telegramId, updates);
+
+      if (!updatedUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      return res.json(updatedUser);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Маршрут для обновления аватара пользователя
+  apiRouter.post("/users/:telegramId/avatar", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const { avatarUrl } = req.body;
+
+      if (!avatarUrl) {
+        return res.status(400).json({ message: "Avatar URL is required" });
+      }
+
+      const updatedUser = await storage.setUserAvatar(telegramId, avatarUrl);
+
+      if (!updatedUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      return res.json(updatedUser);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Task routes
+  apiRouter.get("/users/:telegramId/tasks", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const tasks = await storage.getTasks(telegramId);
+      return res.json(tasks);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение задач пользователя по userId для отслеживания прогресса рефералов
+  apiRouter.get("/tasks/user/:userId", async (req, res) => {
+    try {
+      const userId = req.params.userId;
+      const tasks = await storage.getTasks(userId);
+      return res.json(tasks);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/tasks", async (req, res) => {
+    try {
+      console.log('Creating task, request body:', req.body);
+      const taskData = insertTaskSchema.parse(req.body);
+      console.log('Parsed task data:', taskData);
+      const newTask = await storage.createTask(taskData);
+      console.log('New task created:', newTask);
+      return res.status(201).json(newTask);
+    } catch (error) {
+      console.error('Error creating task:', error);
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.patch("/tasks/:id", async (req, res) => {
+    try {
+      console.log('Updating task, request body:', req.body);
+      const id = parseInt(req.params.id);
+      const updateSchema = insertTaskSchema.partial();
+      const updates = updateSchema.parse(req.body);
+      console.log('Parsed task updates:', updates);
+
+      const updatedTask = await storage.updateTask(id, updates);
+
+      if (!updatedTask) {
+        return res.status(404).json({ message: "Task not found" });
+      }
+
+      console.log('Task updated successfully:', updatedTask);
+      return res.json(updatedTask);
+    } catch (error) {
+      console.error('Error updating task:', error);
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.delete("/tasks/:id", async (req, res) => {
+    try {
+      console.log('Deleting task, id:', req.params.id);
+      const id = parseInt(req.params.id);
+      const success = await storage.deleteTask(id);
+
+      if (!success) {
+        console.log('Task not found for deletion, id:', id);
+        return res.status(404).json({ message: "Task not found" });
+      }
+
+      console.log('Task deleted successfully, id:', id);
+      return res.status(204).send();
+    } catch (error) {
+      console.error('Error deleting task:', error);
+      handleError(res, error);
+    }
+  });
+
+  // Activity routes
+  apiRouter.get("/users/:telegramId/activities", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const limit = req.query.limit ? parseInt(req.query.limit as string) : undefined;
+      const activities = await storage.getActivities(telegramId, limit);
+      return res.json(activities);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение недавних активностей всех пользователей
+  apiRouter.get("/activities/recent", async (req, res) => {
+    try {
+      const limit = req.query.limit ? parseInt(req.query.limit as string) : 20;
+
+      const activities = await storage.getAllActivities(limit);
+      return res.json(activities);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+  
+  // Получение последних задач всех пользователей
+  apiRouter.get("/tasks/recent", async (req, res) => {
+    try {
+      const limit = req.query.limit ? parseInt(req.query.limit as string) : 20;
+      
+      const recentTasks = await storage.getRecentTasks(limit);
+      return res.json(recentTasks);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Achievement routes
+  apiRouter.get("/achievements", async (req, res) => {
+    try {
+      const achievements = await storage.getAchievements();
+      return res.json(achievements);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/users/:telegramId/achievements", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      
+      // Получаем все доступные достижения с учетом уровня пользователя
+      const userAchievementsWithAvailable = await storage.getUserAchievementsWithAvailable(telegramId);
+      
+      // Сортируем по категории и по статусу завершения (сначала завершенные)
+      userAchievementsWithAvailable.sort((a, b) => {
+        // Сначала сортируем по категории
+        if (a.achievement.category !== b.achievement.category) {
+          return a.achievement.category.localeCompare(b.achievement.category);
+        }
+        
+        // Затем сортируем по статусу завершения (завершенные сначала)
+        if (a.completed !== b.completed) {
+          return a.completed ? -1 : 1;
+        }
+        
+        // Затем по уровню требований (меньшие требования сначала)
+        if (a.achievement.requiredLevel !== b.achievement.requiredLevel) {
+          return a.achievement.requiredLevel - b.achievement.requiredLevel;
+        }
+        
+        // Если все одинаково, сортируем по прогрессу (больший прогресс сначала)
+        return b.progress - a.progress;
+      });
+      
+      return res.json(userAchievementsWithAvailable);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Referral routes
+  apiRouter.get("/users/:telegramId/referrals", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const referrals = await storage.getReferrals(telegramId);
+      return res.json(referrals);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение списка рефералов для компонента ReferralsList
+  apiRouter.get("/referrals", async (req, res) => {
+    try {
+      const userId = req.query.userId as string;
+      if (!userId) {
+        return res.status(400).json({ message: "Не указан userId" });
+      }
+
+      const referrals = await storage.getReferrals(userId);
+      return res.json(referrals);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/referrals", async (req, res) => {
+    try {
+      const { referrerId, referredId } = req.body;
+
+      if (!referrerId || !referredId) {
+        return res.status(400).json({ message: "Both referrerId and referredId are required" });
+      }
+
+      // Проверяем существование обоих пользователей
+      const referrer = await storage.getUserByTelegramId(referrerId);
+      const referred = await storage.getUserByTelegramId(referredId);
+
+      if (!referrer) {
+        return res.status(404).json({ message: "Referrer not found" });
+      }
+
+      if (!referred) {
+        return res.status(404).json({ message: "Referred user not found" });
+      }
+
+      // Проверяем, что пользователь не пытается указать себя как реферала
+      if (referrerId === referredId) {
+        return res.status(400).json({ message: "Users cannot refer themselves" });
+      }
+
+      const newReferral = await storage.addReferral(referrerId, referredId);
+
+      // Добавляем активность о новом реферале
+      await storage.createActivity({
+        userId: referrerId,
+        type: 'referral_added',
+        description: `Новый реферал: ${referred.username}`,
+        pointsEarned: 10,
+        coinsEarned: 5,
+      });
+
+      return res.status(201).json(newReferral);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/users/:telegramId/referral-code", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const user = await storage.getUserByTelegramId(telegramId);
+
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      // Если у пользователя уже есть реферальный код, возвращаем его
+      if (user.referral_code) {
+        return res.json({ referralCode: user.referral_code });
+      }
+
+      // Иначе генерируем новый код
+      const referralCode = await storage.generateReferralCode(telegramId);
+      return res.json({ referralCode });
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Game Levels routes
+  apiRouter.get("/game-levels", async (req, res) => {
+    try {
+      const levels = await storage.getGameLevels();
+      return res.json(levels);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/game-levels/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const level = await storage.getGameLevelById(id);
+
+      if (!level) {
+        return res.status(404).json({ message: "Уровень не найден" });
+      }
+
+      return res.json(level);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/game-levels/level/:level", async (req, res) => {
+    try {
+      const levelNumber = parseInt(req.params.level);
+      const level = await storage.getGameLevelByLevel(levelNumber);
+
+      if (!level) {
+        return res.status(404).json({ message: "Уровень не найден" });
+      }
+
+      return res.json(level);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/game-levels", async (req, res) => {
+    try {
+      const levelData = insertGameLevelSchema.parse(req.body);
+      const newLevel = await storage.createGameLevel(levelData);
+      return res.status(201).json(newLevel);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.patch("/game-levels/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const updateSchema = insertGameLevelSchema.partial();
+      const updates = updateSchema.parse(req.body);
+
+      const updatedLevel = await storage.updateGameLevel(id, updates);
+
+      if (!updatedLevel) {
+        return res.status(404).json({ message: "Уровень не найден" });
+      }
+
+      return res.json(updatedLevel);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // User Game Progress routes
+  apiRouter.get("/users/:telegramId/game-progress", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const progress = await storage.getUserGameProgress(telegramId);
+      return res.json(progress);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/users/:telegramId/game-progress/:levelId", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const levelId = parseInt(req.params.levelId);
+
+      const progress = await storage.getUserLevelProgress(telegramId, levelId);
+
+      if (!progress) {
+        return res.status(404).json({ message: "Прогресс не найден" });
+      }
+
+      return res.json(progress);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/users/:telegramId/game-progress/:levelId", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const levelId = parseInt(req.params.levelId);
+      const { progress_days } = req.body;
+
+      if (progress_days === undefined) {
+        return res.status(400).json({ message: "Требуется указать progress_days" });
+      }
+
+      const updatedProgress = await storage.updateUserGameProgress(telegramId, levelId, progress_days);
+      return res.json(updatedProgress);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/users/:telegramId/game-progress/:levelId/complete", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const levelId = parseInt(req.params.levelId);
+
+      const completedProgress = await storage.completeUserGameLevel(telegramId, levelId);
+
+      if (!completedProgress) {
+        return res.status(404).json({ message: "Не удалось завершить уровень" });
+      }
+
+      return res.json(completedProgress);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/users/:telegramId/convert-stars", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const { starsAmount } = req.body;
+
+      if (!starsAmount || starsAmount <= 0) {
+        return res.status(400).json({ message: "Требуется указать положительное значение starsAmount" });
+      }
+
+      const success = await storage.convertStarsToCoins(telegramId, starsAmount);
+
+      if (!success) {
+        return res.status(400).json({ message: "Не удалось конвертировать звезды в монеты" });
+      }
+
+      return res.json({ success: true, message: "Звезды успешно конвертированы в монеты" });
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // YooKassa webhook endpoint 
+  apiRouter.post("/yookassa", async (req, res) => {
+    const signature = req.headers['x-payment-sha1-signature'] as string;
+    const body = JSON.stringify(req.body);
+    
+    // Проверяем подпись запроса
+    if (!signature || !yookassa.verifyWebhookSignature(body, signature)) {
+      console.error('Invalid webhook signature');
+      return res.status(400).json({ error: 'Invalid signature' });
+    }
+    
+    try {
+      const event = req.body.event;
+      const payment = req.body.object;
+      
+      console.log(`Received YooKassa webhook: ${event}`, payment);
+      
+      if (event === 'payment.succeeded') {
+        const metadata = payment.metadata || {};
+        const userId = metadata.userId;
+        const amount = Number(payment.amount.value);
+        
+        if (!userId) {
+          console.warn('Payment webhook: Missing userId in metadata');
+          return res.status(200).send();
+        }
+
+        // Проверяем, не был ли платеж уже обработан
+        const transactions = await storage.getUserWalletTransactions(userId);
+        if (transactions.some(t => t.transaction_id === payment.id)) {
+          console.log(`Payment ${payment.id} already processed`);
+          return res.status(200).send();
+        }
+
+        // Обрабатываем платеж
+        await storage.depositToWallet(
+          userId,
+          amount,
+          'Пополнение через YooKassa',
+          payment.id
+        );
+
+        console.log(`Processed payment ${payment.id} for user ${userId}: +${amount} руб.`);
+      }
+      
+      return res.status(200).send();
+    } catch (error) {
+      console.error('Error processing YooKassa webhook:', error);
+      return res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // Webhook endpoint for Telegram Bot
+  apiRouter.post("/telegram/webhook", async (req, res) => {
+    try {
+      if (process.env.USE_WEBHOOK !== 'true') {
+        return res.status(403).json({ message: "Webhook не активирован" });
+      }
+
+      // Проверяем подпись запроса от Telegram
+      const telegramToken = process.env.TELEGRAM_BOT_TOKEN;
+      if (!telegramToken) {
+        return res.status(500).json({ message: "Token не настроен" });
+      }
+
+      // Обрабатываем обновление через webhook
+      await telegramBot.handleUpdate(req.body);
+      
+      return res.status(200).send("OK");
+    } catch (error) {
+      console.error('Webhook error:', error);
+      handleError(res, error);
+    }
+  });
+
+  // Duel routes
+
+  // Получение всех дуэлей пользователя (тех, которые он создал)
+  apiRouter.get("/users/:telegramId/duels", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const duels = await storage.getDuels(telegramId);
+      return res.json(duels);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+  
+  // Получение активных дуэлей пользователя (в которых он участвует)
+  apiRouter.get("/users/:telegramId/duels/active", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const duels = await storage.getActiveDuels(telegramId);
+      return res.json(duels);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение всех публичных дуэлей
+  apiRouter.get("/duels/public", async (req, res) => {
+    try {
+      const publicDuels = await storage.getAllPublicDuels();
+      return res.json(publicDuels);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение дуэли по ID
+  apiRouter.get("/duels/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const duel = await storage.getDuelById(id);
+
+      if (!duel) {
+        return res.status(404).json({ message: "Дуэль не найдена" });
+      }
+
+      return res.json(duel);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Создание новой дуэли
+  apiRouter.post("/duels", async (req, res) => {
+    try {
+      console.log('Creating duel, request body:', req.body);
+      
+      // Проверяем уровень и преобразуем его к числу
+      if (req.body.required_level !== undefined) {
+        req.body.required_level = Math.min(Math.max(1, Number(req.body.required_level)), 10);
+      }
+      
+      // Преобразуем тип полей из строки в массив, если они строки
+      if (req.body.participants && typeof req.body.participants === 'string') {
+        req.body.participants = req.body.participants.split(',');
+      }
+      
+      if (req.body.team_a && typeof req.body.team_a === 'string') {
+        req.body.team_a = req.body.team_a.split(',');
+      }
+      
+      if (req.body.team_b && typeof req.body.team_b === 'string') {
+        req.body.team_b = req.body.team_b.split(',');
+      }
+      
+      // Преобразуем is_public из строки в булево
+      if (req.body.is_public !== undefined) {
+        req.body.is_public = req.body.is_public === 'true' || req.body.is_public === true;
+      }
+      
+      // Приводим condition_value к числу
+      if (req.body.condition_value) {
+        req.body.condition_value = Number(req.body.condition_value);
+      }
+      
+      // Приводим stake к числу
+      if (req.body.stake) {
+        req.body.stake = Number(req.body.stake);
+      }
+      
+      const duelData = insertDuelSchema.parse(req.body);
+      console.log('Parsed duel data:', duelData);
+      
+      const newDuel = await storage.createDuel(duelData);
+      console.log('New duel created:', newDuel);
+      
+      return res.status(201).json(newDuel);
+    } catch (error) {
+      console.error('Error creating duel:', error);
+      handleError(res, error);
+    }
+  });
+
+  // API для управления магазином
+
+  // Получение эмодзи пользователя
+  apiRouter.get("/users/:telegramId/emojis", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const userEmojis = await storage.getUserEmojis(telegramId);
+      return res.json(userEmojis);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение значков пользователя
+  apiRouter.get("/users/:telegramId/badges", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const userBadges = await storage.getUserBadges(telegramId);
+      return res.json(userBadges);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение статуса полной версии игры
+  apiRouter.get("/users/:telegramId/full-game-status", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const hasFullGame = await storage.hasUserPurchasedFullGame(telegramId);
+      return res.json({ hasFullGame });
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Покупка эмодзи
+  apiRouter.post("/users/:telegramId/emojis", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const { emojiId } = req.body;
+      
+      if (!emojiId) {
+        return res.status(400).json({ message: "Требуется указать emojiId" });
+      }
+      
+      // Получаем информацию о пользователе
+      const user = await storage.getUserByTelegramId(telegramId);
+      if (!user) {
+        return res.status(404).json({ message: "Пользователь не найден" });
+      }
+      
+      // Получаем информацию о эмодзи
+      const emoji = await storage.getEmojiById(emojiId);
+      if (!emoji) {
+        return res.status(404).json({ message: "Эмодзи не найден" });
+      }
+      
+      // Проверяем, достаточно ли монет
+      if (user.coins < emoji.price) {
+        return res.status(400).json({ 
+          message: `Недостаточно монет. Требуется: ${emoji.price}, доступно: ${user.coins}` 
+        });
+      }
+      
+      // Проверяем, не куплен ли уже эмодзи
+      const alreadyOwns = await storage.doesUserOwnEmoji(telegramId, emojiId);
+      if (alreadyOwns) {
+        return res.status(400).json({ message: "Этот эмодзи уже куплен" });
+      }
+      
+      // Вычитаем монеты у пользователя
+      await storage.updateUser(telegramId, { coins: user.coins - emoji.price });
+      
+      // Добавляем эмодзи пользователю
+      const userEmoji = await storage.addUserEmoji({
+        userId: telegramId,
+        emojiId: emojiId,
+        is_active: false
+      });
+      
+      return res.status(201).json(userEmoji);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Покупка значка
+  apiRouter.post("/users/:telegramId/badges", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const { badgeId } = req.body;
+      
+      if (!badgeId) {
+        return res.status(400).json({ message: "Требуется указать badgeId" });
+      }
+      
+      // Получаем информацию о пользователе
+      const user = await storage.getUserByTelegramId(telegramId);
+      if (!user) {
+        return res.status(404).json({ message: "Пользователь не найден" });
+      }
+      
+      // Получаем информацию о значке
+      const badge = await storage.getBadgeById(badgeId);
+      if (!badge) {
+        return res.status(404).json({ message: "Значок не найден" });
+      }
+      
+      // Проверяем, достаточно ли монет
+      if (user.coins < badge.price) {
+        return res.status(400).json({ 
+          message: `Недостаточно монет. Требуется: ${badge.price}, доступно: ${user.coins}` 
+        });
+      }
+      
+      // Проверяем, не куплен ли уже значок
+      const alreadyOwns = await storage.doesUserOwnBadge(telegramId, badgeId);
+      if (alreadyOwns) {
+        return res.status(400).json({ message: "Этот значок уже куплен" });
+      }
+      
+      // Вычитаем монеты у пользователя
+      await storage.updateUser(telegramId, { coins: user.coins - badge.price });
+      
+      // Добавляем значок пользователю
+      const userBadge = await storage.addUserBadge({
+        userId: telegramId,
+        badgeId: badgeId,
+        is_active: false
+      });
+      
+      return res.status(201).json(userBadge);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Покупка полной версии игры
+  apiRouter.post("/users/:telegramId/purchase-full-game", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const { amount, transaction_id } = req.body;
+      
+      if (!amount || !transaction_id) {
+        return res.status(400).json({ message: "Требуется указать amount и transaction_id" });
+      }
+      
+      // Получаем информацию о пользователе
+      const user = await storage.getUserByTelegramId(telegramId);
+      if (!user) {
+        return res.status(404).json({ message: "Пользователь не найден" });
+      }
+      
+      // Проверяем, достаточно ли рублей
+      if (user.rubles < amount) {
+        return res.status(400).json({ 
+          message: `Недостаточно рублей. Требуется: ${amount}, доступно: ${user.rubles}` 
+        });
+      }
+      
+      // Проверяем, не куплена ли уже полная версия
+      const alreadyOwns = await storage.hasUserPurchasedFullGame(telegramId);
+      if (alreadyOwns) {
+        return res.status(400).json({ message: "Полная версия игры уже куплена" });
+      }
+      
+      // Вычитаем рубли у пользователя
+      await storage.updateUser(telegramId, { rubles: user.rubles - amount });
+      
+      // Записываем информацию о покупке
+      const purchase = await storage.addFullGamePurchase({
+        userId: telegramId,
+        amount: amount,
+        transaction_id: transaction_id
+      });
+      
+      return res.status(201).json(purchase);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Установка активного эмодзи
+  apiRouter.patch("/users/:telegramId/emojis/:emojiId/activate", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const emojiId = parseInt(req.params.emojiId);
+      
+      // Проверяем, куплен ли эмодзи
+      const userEmoji = await storage.getUserEmoji(telegramId, emojiId);
+      if (!userEmoji) {
+        return res.status(404).json({ message: "Эмодзи не найден у пользователя" });
+      }
+      
+      // Сбрасываем активные эмодзи
+      await storage.resetActiveEmojis(telegramId);
+      
+      // Устанавливаем новый активный эмодзи
+      const updatedUserEmoji = await storage.updateUserEmoji(telegramId, emojiId, { is_active: true });
+      
+      return res.json(updatedUserEmoji);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Установка активного значка
+  apiRouter.patch("/users/:telegramId/badges/:badgeId/activate", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const badgeId = parseInt(req.params.badgeId);
+      
+      // Проверяем, куплен ли значок
+      const userBadge = await storage.getUserBadge(telegramId, badgeId);
+      if (!userBadge) {
+        return res.status(404).json({ message: "Значок не найден у пользователя" });
+      }
+      
+      // Сбрасываем активные значки
+      await storage.resetActiveBadges(telegramId);
+      
+      // Устанавливаем новый активный значок
+      const updatedUserBadge = await storage.updateUserBadge(telegramId, badgeId, { is_active: true });
+      
+      return res.json(updatedUserBadge);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Обновление дуэли
+  apiRouter.patch("/duels/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const updateSchema = insertDuelSchema.partial();
+      const updates = updateSchema.parse(req.body);
+
+      const updatedDuel = await storage.updateDuel(id, updates);
+
+      if (!updatedDuel) {
+        return res.status(404).json({ message: "Дуэль не найдена" });
+      }
+
+      return res.json(updatedDuel);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Удаление дуэли
+  apiRouter.delete("/duels/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const success = await storage.deleteDuel(id);
+
+      if (!success) {
+        return res.status(404).json({ message: "Дуэль не найдена" });
+      }
+
+      return res.status(204).send();
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение активных дуэлей пользователя
+  apiRouter.get("/users/:telegramId/duels/active", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const activeDuels = await storage.getActiveDuels(telegramId);
+      return res.json(activeDuels);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение ожидающих дуэлей пользователя
+  apiRouter.get("/users/:telegramId/duels/pending", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const pendingDuels = await storage.getPendingDuels(telegramId);
+      return res.json(pendingDuels);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение завершенных дуэлей пользователя
+  apiRouter.get("/users/:telegramId/duels/completed", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const completedDuels = await storage.getCompletedDuels(telegramId);
+      return res.json(completedDuels);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Присоединение к дуэли
+  apiRouter.post("/duels/:id/join", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { userId, team } = req.body;
+
+      if (!userId) {
+        return res.status(400).json({ message: "Требуется указать userId" });
+      }
+
+      const updatedDuel = await storage.joinDuel(id, userId, team);
+
+      if (!updatedDuel) {
+        return res.status(400).json({ message: "Не удалось присоединиться к дуэли" });
+      }
+
+      return res.json(updatedDuel);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Выход из дуэли (с вычитанием ставки)
+  apiRouter.post("/duels/:id/leave", async (req, res) => {
+    try {
+      console.log('Leaving duel, request body:', req.body);
+      const id = parseInt(req.params.id);
+      const { userId } = req.body;
+
+      if (!userId) {
+        return res.status(400).json({ message: "Требуется указать userId" });
+      }
+      
+      // Получаем информацию о дуэли
+      const duel = await storage.getDuelById(id);
+      
+      if (!duel) {
+        return res.status(404).json({ message: "Дуэль не найдена" });
+      }
+      
+      // Проверяем, является ли пользователь участником дуэли
+      const isParticipant = duel.participants && Array.isArray(duel.participants) && 
+                          duel.participants.includes(userId);
+                          
+      if (!isParticipant) {
+        return res.status(400).json({ message: "Вы не являетесь участником этой дуэли" });
+      }
+      
+      // Проверяем, не является ли пользователь создателем дуэли
+      if (duel.challenger_id === userId && duel.status !== 'open') {
+        return res.status(400).json({ message: "Создатель не может покинуть начатую дуэль" });
+      }
+      
+      // Получаем пользователя для вычитания монет
+      const user = await storage.getUserByTelegramId(userId);
+      
+      if (!user) {
+        return res.status(404).json({ message: "Пользователь не найден" });
+      }
+      
+      // Если в дуэли есть ставка, вычитаем монеты у пользователя
+      if (duel.stake > 0 && duel.status === 'in_progress') {
+        // Убедимся, что у пользователя достаточно монет (хотя они должны были быть удержаны при входе)
+        if (user.coins < duel.stake) {
+          return res.status(400).json({ 
+            message: `Недостаточно монет. Требуется: ${duel.stake}, доступно: ${user.coins}` 
+          });
+        }
+        
+        // Вычитаем монеты как штраф за выход из дуэли
+        await storage.updateUser(userId, { coins: user.coins - duel.stake });
+        
+        console.log(`Deducted ${duel.stake} coins from user ${userId} for leaving duel`);
+      }
+
+      const updatedDuel = await storage.leaveDuel(id, userId);
+
+      if (!updatedDuel) {
+        return res.status(400).json({ message: "Не удалось выйти из дуэли" });
+      }
+      
+      console.log('Successfully left duel:', updatedDuel);
+
+      return res.json(updatedDuel);
+    } catch (error) {
+      console.error('Error leaving duel:', error);
+      handleError(res, error);
+    }
+  });
+
+  // Обновление прогресса в дуэли
+  apiRouter.post("/duels/:id/progress", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { userId, progress } = req.body;
+
+      if (!userId || progress === undefined) {
+        return res.status(400).json({ message: "Требуется указать userId и progress" });
+      }
+
+      const updatedDuel = await storage.updateDuelProgress(id, userId, progress);
+
+      if (!updatedDuel) {
+        return res.status(400).json({ message: "Не удалось обновить прогресс" });
+      }
+
+      return res.json(updatedDuel);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Завершение дуэли с проверкой условий для всех участников
+  apiRouter.post("/duels/:id/complete", async (req, res) => {
+    try {
+      console.log('Completing duel, request body:', req.body);
+      const id = parseInt(req.params.id);
+      const { winnerId, winningTeam } = req.body;
+
+      // Получаем информацию о дуэли
+      const duel = await storage.getDuelById(id);
+      
+      if (!duel) {
+        return res.status(404).json({ message: "Дуэль не найдена" });
+      }
+      
+      if (duel.status !== 'in_progress') {
+        return res.status(400).json({ message: "Можно завершить только дуэль в процессе" });
+      }
+      
+      console.log('Completing duel:', duel);
+      
+      // Проверяем выполнение условий для всех участников
+      let determinedWinnerId: string | undefined = winnerId;
+      let determinedWinningTeam: string | undefined = winningTeam;
+      
+      // Если не указан победитель или выигравшая команда, определяем на основе прогресса
+      if (!determinedWinnerId && !determinedWinningTeam) {
+        if (duel.type === 'individual') {
+          // Для индивидуальных дуэлей определяем победителя по выполнению условия
+          let maxProgress = -1;
+          let maxProgressUserId: string | undefined;
+          
+          for (const userId of duel.participants || []) {
+            // Получаем прогресс участника
+            const progress = await getParticipantProgress(userId, duel.condition_type);
+            console.log(`User ${userId} progress for condition ${duel.condition_type}: ${progress}`);
+            
+            if (progress >= duel.condition_value && progress > maxProgress) {
+              maxProgress = progress;
+              maxProgressUserId = userId;
+            }
+          }
+          
+          if (maxProgressUserId) {
+            determinedWinnerId = maxProgressUserId;
+            console.log(`Determined winner by progress: ${determinedWinnerId}`);
+          }
+        } else {
+          // Для командных дуэлей определяем победившую команду
+          const teamAProgress = await getTeamProgress(duel.team_a || [], duel.condition_type);
+          const teamBProgress = await getTeamProgress(duel.team_b || [], duel.condition_type);
+          
+          console.log(`Team A progress: ${teamAProgress}, Team B progress: ${teamBProgress}`);
+          
+          if (teamAProgress >= duel.condition_value && teamAProgress > teamBProgress) {
+            determinedWinningTeam = 'team_a';
+          } else if (teamBProgress >= duel.condition_value && teamBProgress > teamAProgress) {
+            determinedWinningTeam = 'team_b';
+          }
+          
+          console.log(`Determined winning team: ${determinedWinningTeam}`);
+        }
+      }
+
+      const completedDuel = await storage.completeDuel(id, determinedWinnerId, determinedWinningTeam);
+
+      if (!completedDuel) {
+        return res.status(400).json({ message: "Не удалось завершить дуэль" });
+      }
+      
+      console.log('Duel completed successfully:', completedDuel);
+
+      return res.json(completedDuel);
+    } catch (error) {
+      console.error('Error completing duel:', error);
+      handleError(res, error);
+    }
+  });
+  
+  // Вспомогательная функция для получения прогресса участника дуэли по определенному условию
+  async function getParticipantProgress(userId: string, conditionType: string): Promise<number> {
+    try {
+      switch (conditionType) {
+        case 'tasks': {
+          // Подсчитываем количество завершенных задач за последние 7 дней
+          const tasks = await pool.query(`
+            SELECT COUNT(*) as completed_tasks 
+            FROM tasks 
+            WHERE user_id = $1 
+              AND status = 'completed' 
+              AND "completedAt" > NOW() - INTERVAL '7 days'
+          `, [userId]);
+          return parseInt(tasks.rows[0]?.completed_tasks || '0');
+        }
+        case 'stars': {
+          // Возвращаем количество звезд пользователя
+          const user = await storage.getUserByTelegramId(userId);
+          return user?.stars || 0;
+        }
+        case 'days': {
+          // Возвращаем текущую серию активных дней
+          const user = await storage.getUserByTelegramId(userId);
+          return user?.current_streak || 0;
+        }
+        default:
+          return 0;
+      }
+    } catch (error) {
+      console.error('Error getting participant progress:', error);
+      return 0;
+    }
+  }
+  
+  // Вспомогательная функция для получения прогресса команды
+  async function getTeamProgress(teamMembers: string[], conditionType: string): Promise<number> {
+    try {
+      // Для команды берем сумму или среднее значение прогресса всех участников
+      if (!teamMembers.length) return 0;
+      
+      const teamProgress = await Promise.all(
+        teamMembers.map(userId => getParticipantProgress(userId, conditionType))
+      );
+      
+      // Возвращаем сумму прогресса всех участников команды
+      return teamProgress.reduce((sum, progress) => sum + progress, 0);
+    } catch (error) {
+      console.error('Error getting team progress:', error);
+      return 0;
+    }
+  }
+
+  // Получение информации об участниках дуэли
+  apiRouter.get("/duels/:id/participants", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const participants = await storage.getDuelParticipantDetails(id);
+      return res.json(participants);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Rating Season routes
+  apiRouter.get("/ratings/seasons", async (req, res) => {
+    try {
+      const seasons = await storage.getSeasons();
+      return res.json(seasons);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/ratings/seasons/current", async (req, res) => {
+    try {
+      const currentSeason = await storage.getCurrentSeason();
+
+      if (!currentSeason) {
+        return res.status(404).json({ message: "Текущий сезон не найден" });
+      }
+
+      return res.json(currentSeason);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/ratings/seasons/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const season = await storage.getSeasonById(id);
+
+      if (!season) {
+        return res.status(404).json({ message: "Сезон не найден" });
+      }
+
+      return res.json(season);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/ratings/seasons", async (req, res) => {
+    try {
+      const seasonData = insertRatingSeasonSchema.parse(req.body);
+      const newSeason = await storage.createSeason(seasonData);
+      return res.status(201).json(newSeason);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.patch("/ratings/seasons/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const updateSchema = insertRatingSeasonSchema.partial();
+      const updates = updateSchema.parse(req.body);
+
+      const updatedSeason = await storage.updateSeason(id, updates);
+
+      if (!updatedSeason) {
+        return res.status(404).json({ message: "Сезон не найден" });
+      }
+
+      return res.json(updatedSeason);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // User Rating routes
+  apiRouter.get("/users/:telegramId/ratings", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const seasonId = req.query.seasonId 
+        ? parseInt(req.query.seasonId as string) 
+        : undefined;
+
+      const ratings = await storage.getUserRatings(telegramId, seasonId);
+      return res.json(ratings);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/users/:telegramId/ratings/:seasonId", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const seasonId = parseInt(req.params.seasonId);
+
+      const rating = await storage.getUserRatingInSeason(telegramId, seasonId);
+
+      if (!rating) {
+        return res.status(404).json({ message: "Рейтинг не найден" });
+      }
+
+      return res.json(rating);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/ratings/users", async (req, res) => {
+    try {
+      const seasonId = req.query.seasonId 
+        ? parseInt(req.query.seasonId as string) 
+        : undefined;
+
+      if (!seasonId) {
+        const currentSeason = await storage.getCurrentSeason();
+        if (!currentSeason) {
+          return res.status(404).json({ message: "Текущий сезон не найден" });
+        }
+
+        const topRatings = await storage.getTopUserRatings(currentSeason.id);
+        return res.json(topRatings);
+      }
+
+      const limit = req.query.limit ? parseInt(req.query.limit as string) : 50;
+      const topRatings = await storage.getTopUserRatings(seasonId, limit);
+      return res.json(topRatings);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Team Rating routes
+  apiRouter.get("/ratings/teams", async (req, res) => {
+    try {
+      const seasonId = req.query.seasonId 
+        ? parseInt(req.query.seasonId as string) 
+        : undefined;
+
+      if (!seasonId) {
+        const currentSeason = await storage.getCurrentSeason();
+        if (!currentSeason) {
+          return res.status(404).json({ message: "Текущий сезон не найден" });
+        }
+
+        const topRatings = await storage.getTopTeamRatings(currentSeason.id);
+        return res.json(topRatings);
+      }
+
+      const limit = req.query.limit ? parseInt(req.query.limit as string) : 30;
+      const topRatings = await storage.getTopTeamRatings(seasonId, limit);
+
+      // Добавляем флаг для команд текущего пользователя
+      const userId = req.query.userId as string;
+      if (userId) {
+        const enhancedRatings = topRatings.map(rating => ({
+          ...rating,
+          isMyTeam: rating.members.includes(userId)
+        }));
+        return res.json(enhancedRatings);
+      }
+
+      return res.json(topRatings);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/teams/:teamId/ratings", async (req, res) => {
+    try {
+      const teamId = req.params.teamId;
+      const seasonId = req.query.seasonId 
+        ? parseInt(req.query.seasonId as string) 
+        : undefined;
+
+      const ratings = await storage.getTeamRatings(teamId, seasonId);
+      return res.json(ratings);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/teams/:teamId/ratings/:seasonId", async (req, res) => {
+    try {
+      const teamId = req.params.teamId;
+      const seasonId = parseInt(req.params.seasonId);
+
+      const rating = await storage.getTeamRatingInSeason(teamId, seasonId);
+
+      if (!rating) {
+        return res.status(404).json({ message: "Рейтинг команды не найден" });
+      }
+
+      return res.json(rating);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Recalculate ratings ranks
+  apiRouter.post("/ratings/seasons/:seasonId/recalculate", async (req, res) => {
+    try {
+      const seasonId = parseInt(req.params.seasonId);
+
+      // Перерасчет рангов пользователей
+      await storage.recalculateUserRanks(seasonId);
+
+      // Перерасчет рангов команд
+      await storage.recalculateTeamRanks(seasonId);
+
+      return res.json({ 
+        success: true, 
+        message: "Ранги пользователей и команд успешно пересчитаны" 
+      });
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Wallpaper routes
+  // Получение всех обоев
+  apiRouter.get("/wallpapers", async (req, res) => {
+    try {
+      const wallpapers = await storage.getWallpapers();
+      return res.json(wallpapers);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение доступных обоев по уровню пользователя
+  apiRouter.get("/wallpapers/level/:level", async (req, res) => {
+    try {
+      const level = parseInt(req.params.level);
+      const wallpapers = await storage.getWallpapersByLevel(level);
+      return res.json(wallpapers);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение обоев по ID
+  apiRouter.get("/wallpapers/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const wallpaper = await storage.getWallpaperById(id);
+
+      if (!wallpaper) {
+        return res.status(404).json({ message: "Обои не найдены" });
+      }
+
+      return res.json(wallpaper);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Создание новых обоев
+  apiRouter.post("/wallpapers", async (req, res) => {
+    try {
+      const wallpaperData = insertWallpaperSchema.parse(req.body);
+      const newWallpaper = await storage.createWallpaper(wallpaperData);
+      return res.status(201).json(newWallpaper);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Получение обоев пользователя
+  apiRouter.get("/users/:telegramId/wallpapers", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const userWallpapers = await storage.getUserWallpapers(telegramId);
+      return res.json(userWallpapers);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Покупка обоев пользователем
+  apiRouter.post("/users/:telegramId/wallpapers/:wallpaperId/purchase", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const wallpaperId = parseInt(req.params.wallpaperId);
+
+      const purchasedWallpaper = await storage.purchaseWallpaper(telegramId, wallpaperId);
+      return res.status(201).json(purchasedWallpaper);
+    } catch (error) {
+      if (error instanceof Error) {
+        return res.status(400).json({ message: error.message });
+      }
+      handleError(res, error);
+    }
+  });
+
+  
+  // Установка активных обоев для пользователя
+  apiRouter.post("/users/:telegramId/wallpapers/:wallpaperId/activate", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const wallpaperId = parseInt(req.params.wallpaperId);
+
+      const activeWallpaper = await storage.setActiveWallpaper(telegramId, wallpaperId);
+      return res.json(activeWallpaper);
+    } catch (error) {
+      if (error instanceof Error) {
+        return res.status(400).json({ message: error.message });
+      }
+      handleError(res, error);
+    }
+  });
+
+  // Активация функции пользовательских обоев
+  apiRouter.post("/users/:telegramId/custom-wallpaper/enable", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+
+      const user = await storage.enableCustomWallpaper(telegramId);
+      return res.json(user);
+    } catch (error) {
+      if (error instanceof Error) {
+        return res.status(400).json({ message: error.message });
+      }
+      handleError(res, error);
+    }
+  });
+
+  // Установка пользовательских обоев
+  apiRouter.post("/users/:telegramId/custom-wallpaper", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const { image_url } = req.body;
+
+      if (!image_url) {
+        return res.status(400).json({ message: "Требуется указать image_url" });
+      }
+
+      const user = await storage.setCustomWallpaper(telegramId, image_url);
+      return res.json(user);
+    } catch (error) {
+      if (error instanceof Error) {
+        return res.status(400).json({ message: error.message });
+      }
+      handleError(res, error);
+    }
+  });
+
+  // Shop routes - Emojis
+  apiRouter.get("/shop/emojis", async (req, res) => {
+    try {
+      const emojis = await storage.getEmojis();
+      return res.json(emojis);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/users/:telegramId/emojis", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const userEmojis = await storage.getUserEmojis(telegramId);
+      return res.json(userEmojis);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/users/:telegramId/emojis/:emojiId", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const emojiId = parseInt(req.params.emojiId);
+      
+      // Проверяем, существует ли пользователь
+      const user = await storage.getUserByTelegramId(telegramId);
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+      
+      // Проверяем, существует ли эмодзи
+      const emoji = await storage.getEmojiById(emojiId);
+      if (!emoji) {
+        return res.status(404).json({ message: "Emoji not found" });
+      }
+      
+      // Проверяем, есть ли у пользователя уже этот эмодзи
+      const alreadyOwns = await storage.doesUserOwnEmoji(telegramId, emojiId);
+      if (alreadyOwns) {
+        return res.status(409).json({ message: "User already owns this emoji" });
+      }
+      
+      // Проверяем, достаточно ли у пользователя монет
+      if (user.coins < emoji.price) {
+        return res.status(400).json({ message: "Not enough coins" });
+      }
+      
+      // Покупаем эмодзи
+      const newUserEmoji = await storage.addUserEmoji({
+        userId: telegramId,
+        emojiId: emojiId,
+        purchased_at: new Date(),
+        is_active: false
+      });
+      
+      // Списываем монеты с пользователя
+      await storage.updateUser(telegramId, {
+        coins: user.coins - emoji.price
+      });
+      
+      // Добавляем активность о покупке
+      await storage.createActivity({
+        userId: telegramId,
+        type: 'shop_purchase',
+        description: `Покупка эмодзи: ${emoji.name}`,
+        pointsEarned: 0,
+        coinsEarned: -emoji.price,
+      });
+      
+      return res.status(201).json(newUserEmoji);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/users/:telegramId/emojis/:emojiId/activate", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const emojiId = parseInt(req.params.emojiId);
+      
+      // Проверяем, владеет ли пользователь этим эмодзи
+      const userEmoji = await storage.getUserEmoji(telegramId, emojiId);
+      if (!userEmoji) {
+        return res.status(404).json({ message: "User does not own this emoji" });
+      }
+      
+      // Сначала сбрасываем все активные эмодзи пользователя
+      await storage.resetActiveEmojis(telegramId);
+      
+      // Активируем выбранный эмодзи
+      const updatedUserEmoji = await storage.updateUserEmoji(telegramId, emojiId, {
+        is_active: true
+      });
+      
+      return res.json(updatedUserEmoji);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Shop routes - Badges
+  apiRouter.get("/shop/badges", async (req, res) => {
+    try {
+      const badges = await storage.getBadges();
+      return res.json(badges);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.get("/users/:telegramId/badges", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const userBadges = await storage.getUserBadges(telegramId);
+      return res.json(userBadges);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/users/:telegramId/badges/:badgeId", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const badgeId = parseInt(req.params.badgeId);
+      
+      // Проверяем, существует ли пользователь
+      const user = await storage.getUserByTelegramId(telegramId);
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+      
+      // Проверяем, существует ли значок
+      const badge = await storage.getBadgeById(badgeId);
+      if (!badge) {
+        return res.status(404).json({ message: "Badge not found" });
+      }
+      
+      // Проверяем, есть ли у пользователя уже этот значок
+      const alreadyOwns = await storage.doesUserOwnBadge(telegramId, badgeId);
+      if (alreadyOwns) {
+        return res.status(409).json({ message: "User already owns this badge" });
+      }
+      
+      // Проверяем, достаточно ли у пользователя монет
+      if (user.coins < badge.price) {
+        return res.status(400).json({ message: "Not enough coins" });
+      }
+      
+      // Покупаем значок
+      const newUserBadge = await storage.addUserBadge({
+        userId: telegramId,
+        badgeId: badgeId,
+        purchased_at: new Date(),
+        is_active: false
+      });
+      
+      // Списываем монеты с пользователя
+      await storage.updateUser(telegramId, {
+        coins: user.coins - badge.price
+      });
+      
+      // Добавляем активность о покупке
+      await storage.createActivity({
+        userId: telegramId,
+        type: 'shop_purchase',
+        description: `Покупка значка: ${badge.name}`,
+        pointsEarned: 0,
+        coinsEarned: -badge.price,
+      });
+      
+      return res.status(201).json(newUserBadge);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/users/:telegramId/badges/:badgeId/activate", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const badgeId = parseInt(req.params.badgeId);
+      
+      // Проверяем, владеет ли пользователь этим значком
+      const userBadge = await storage.getUserBadge(telegramId, badgeId);
+      if (!userBadge) {
+        return res.status(404).json({ message: "User does not own this badge" });
+      }
+      
+      // Сначала сбрасываем все активные значки пользователя
+      await storage.resetActiveBadges(telegramId);
+      
+      // Активируем выбранный значок
+      const updatedUserBadge = await storage.updateUserBadge(telegramId, badgeId, {
+        is_active: true
+      });
+      
+      return res.json(updatedUserBadge);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Shop routes - Full Game
+  apiRouter.get("/users/:telegramId/full-game", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const hasFullGame = await storage.hasUserPurchasedFullGame(telegramId);
+      return res.json({ hasFullGame });
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  apiRouter.post("/users/:telegramId/full-game", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const { transactionId } = req.body;
+      
+      if (!transactionId) {
+        return res.status(400).json({ message: "Transaction ID is required" });
+      }
+      
+      // Проверяем, существует ли пользователь
+      const user = await storage.getUserByTelegramId(telegramId);
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+      
+      // Проверяем, не куплена ли уже полная версия
+      const alreadyPurchased = await storage.hasUserPurchasedFullGame(telegramId);
+      if (alreadyPurchased) {
+        return res.status(409).json({ message: "User already purchased the full game" });
+      }
+      
+      // Регистрируем покупку полной версии
+      const fullGamePurchase = await storage.addFullGamePurchase({
+        userId: telegramId,
+        amount: 10000, // 10000 руб
+        transaction_id: transactionId,
+        purchased_at: new Date()
+      });
+      
+      // Добавляем активность о покупке
+      await storage.createActivity({
+        userId: telegramId,
+        type: 'full_game_purchase',
+        description: 'Покупка полной версии игры',
+        pointsEarned: 100,
+        coinsEarned: 100,
+      });
+      
+      return res.status(201).json(fullGamePurchase);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Маршруты для кошелька (Wallet)
+  
+  // Получение истории транзакций кошелька пользователя
+  apiRouter.get("/users/:telegramId/transactions", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const limit = req.query.limit ? parseInt(req.query.limit as string) : undefined;
+      
+      const transactions = await storage.getUserWalletTransactions(telegramId, limit);
+      return res.json(transactions);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Пополнение баланса кошелька
+  apiRouter.post("/users/:telegramId/wallet/deposit", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const { amount, description, transaction_id } = req.body;
+      
+      if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
+        return res.status(400).json({ message: "Требуется указать корректную сумму пополнения" });
+      }
+
+      const transaction = await storage.depositToWallet(
+        telegramId, 
+        Number(amount), 
+        description, 
+        transaction_id
+      );
+      
+      return res.status(201).json(transaction);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Вывод средств с кошелька
+  apiRouter.post("/users/:telegramId/wallet/withdraw", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const { amount, description } = req.body;
+      
+      if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
+        return res.status(400).json({ message: "Требуется указать корректную сумму вывода" });
+      }
+
+      // Проверяем, достаточно ли средств на балансе
+      const user = await storage.getUserByTelegramId(telegramId);
+      if (!user || user.rubles < Number(amount)) {
+        return res.status(400).json({ message: "Недостаточно средств на балансе" });
+      }
+      
+      // Создаем запрос на вывод средств через ЮКассу
+      try {
+        // Создаем платеж в YooKassa для вывода средств
+        const paymentData = await yookassa.createPayment({
+          amount: Number(amount),
+          description: description || `Вывод средств на сумму ${amount} руб.`,
+          metadata: {
+            userId: telegramId,
+            type: 'withdraw'
+          },
+          return_url: `${req.protocol}://${req.get('host')}/result`
+        });
+        
+        if (paymentData && paymentData.id) {
+          // Спишем средства с кошелька пользователя при успешной оплате
+          // Это будет выполнено в check-payment для идемпотентной обработки
+          return res.json({ 
+            success: true, 
+            paymentId: paymentData.id,
+            confirmationUrl: paymentData.confirmation.confirmation_url
+          });
+        } else {
+          return res.status(500).json({ message: "Не удалось создать выплату" });
+        }
+      } catch (error) {
+        console.error('Error creating withdrawal payment:', error);
+        return res.status(500).json({ message: "Ошибка при создании платежа для вывода средств" });
+      }
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Обмен монет на рубли
+  apiRouter.post("/users/:telegramId/wallet/exchange", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const { coins } = req.body;
+      
+      if (!coins || isNaN(Number(coins)) || Number(coins) <= 0) {
+        return res.status(400).json({ message: "Требуется указать корректное количество монет для обмена" });
+      }
+
+      const transaction = await storage.exchangeCoinsToRubles(
+        telegramId, 
+        Number(coins)
+      );
+      
+      return res.status(201).json(transaction);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Маршруты для интеграции с ЮКассой
+  
+  // Создание платежа для пополнения кошелька
+  apiRouter.post("/create-payment", async (req, res) => {
+    try {
+      const { amount, userId, description } = req.body;
+      
+      if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
+        return res.status(400).json({ message: "Требуется указать корректную сумму платежа" });
+      }
+
+      if (!userId) {
+        return res.status(400).json({ message: "Требуется указать ID пользователя" });
+      }
+
+      // Создаем платеж в ЮКассе
+      const paymentData = await yookassa.createPayment({
+        amount: Number(amount),
+        description: description || `Пополнение кошелька на сумму ${amount} руб.`,
+        metadata: {
+          userId: userId,
+          type: 'deposit'
+        },
+        return_url: `${req.protocol}://${req.get('host')}`
+      });
+
+      return res.json({ 
+        success: true, 
+        paymentId: paymentData.id,
+        confirmationUrl: paymentData.confirmation.confirmation_url
+      });
+    } catch (error) {
+      console.error('Error creating YooKassa payment:', error);
+      handleError(res, error);
+    }
+  });
+
+  // Создание платежа для покупки полной версии игры
+  apiRouter.post("/create-fullgame-payment", async (req, res) => {
+    try {
+      const { userId } = req.body;
+      
+      if (!userId) {
+        return res.status(400).json({ message: "Требуется указать ID пользователя" });
+      }
+
+      // Проверяем, не приобрел ли пользователь уже полную версию
+      const hasFullGame = await storage.hasUserPurchasedFullGame(userId);
+      if (hasFullGame) {
+        return res.status(409).json({ message: "Вы уже приобрели полную версию игры" });
+      }
+
+      // Создаем платеж в ЮКассе для покупки полной версии игры
+      const paymentData = await yookassa.createPayment({
+        amount: yookassa.PRICES.FULL_GAME,
+        description: "Покупка полной версии игры",
+        metadata: {
+          userId: userId,
+          type: 'full_game'
+        },
+        return_url: `${req.protocol}://${req.get('host')}/result`
+      });
+
+      return res.json({ 
+        success: true, 
+        paymentId: paymentData.id,
+        confirmationUrl: paymentData.confirmation.confirmation_url
+      });
+    } catch (error) {
+      console.error('Error creating YooKassa payment for full game:', error);
+      handleError(res, error);
+    }
+  });
+
+  // Проверка статуса платежа
+  apiRouter.get("/check-payment/:paymentId", async (req, res) => {
+    try {
+      const { paymentId } = req.params;
+      
+      if (!paymentId) {
+        return res.status(400).json({ message: "Требуется указать ID платежа" });
+      }
+
+      const paymentData = await yookassa.getPayment(paymentId);
+      console.log('Payment data from YooKassa:', JSON.stringify(paymentData, null, 2));
+      
+      // Проверяем наличие метаданных
+      const metadata = paymentData.metadata || {};
+      const userId = metadata.userId;
+      const paymentType = metadata.type;
+      
+      // Если у нас нет ID пользователя в метаданных, возвращаем ошибку или просто статус платежа
+      if (!userId) {
+        console.warn('PaymentId', paymentId, 'has no userId in metadata');
+        return res.json({ 
+          status: paymentData.status,
+          amount: paymentData.amount,
+          description: paymentData.description,
+          paid: paymentData.paid,
+          metadata: metadata
+        });
+      }
+      
+      if (paymentData.status === 'succeeded') {
+        // Если платеж успешен и ранее не обработан, обновляем состояние в БД
+        try {
+          // Проверяем, был ли этот платеж уже обработан ранее
+          const existingTransactions = await storage.getUserWalletTransactions(userId);
+          const alreadyProcessed = existingTransactions.some(t => t.transaction_id === paymentId);
+          
+          if (!alreadyProcessed) {
+            // Обрабатываем платеж в зависимости от типа
+            if (paymentType === 'deposit') {
+              // Добавляем средства на счет пользователя
+              await storage.depositToWallet(
+                userId,
+                Number(paymentData.amount.value),
+                "Пополнение через ЮКассу",
+                paymentId
+              );
+              
+              console.log(`Wallet deposited: ${paymentData.amount.value} руб. for user ${userId}`);
+              
+              // Добавляем уведомление о пополнении
+              notifyUser(userId, {
+                type: 'wallet_updated',
+                message: `Ваш счет пополнен на ${paymentData.amount.value} руб.`
+              });
+            } else if (paymentType === 'withdraw') {
+              // Списываем средства со счета пользователя
+              await storage.withdrawFromWallet(
+                userId,
+                Number(paymentData.amount.value),
+                "Вывод средств через ЮКассу",
+                paymentId
+              );
+              
+              console.log(`Wallet withdrawal: ${paymentData.amount.value} руб. for user ${userId}`);
+              
+              // Добавляем уведомление о выводе средств
+              notifyUser(userId, {
+                type: 'wallet_updated',
+                message: `С вашего счета выведено ${paymentData.amount.value} руб.`
+              });
+            } else if (paymentType === 'full_game') {
+              // Добавляем запись о покупке полной версии игры с суммой платежа и ID транзакции
+              await storage.addFullGamePurchase({
+                userId: userId,
+                amount: Number(paymentData.amount.value), // Используем сумму из платежа
+                transaction_id: paymentId, // Сохраняем ID транзакции
+                purchased_at: new Date()
+              });
+              
+              console.log(`Full game purchased by user ${userId} for ${paymentData.amount.value} руб.`);
+              
+              // Также добавляем активность о покупке
+              await storage.createActivity({
+                userId: userId,
+                type: 'full_game_purchase',
+                description: "Покупка полной версии игры",
+                pointsEarned: 100, // Бонусные очки за покупку
+                coinsEarned: 500   // Бонусные монеты за покупку
+              });
+              
+              // Добавляем уведомление о покупке полной версии
+              notifyUser(userId, {
+                type: 'full_game_purchased',
+                message: 'Поздравляем! Вы приобрели полную версию игры.'
+              });
+            } else {
+              console.warn(`Unknown payment type: ${paymentType} for paymentId ${paymentId}`);
+            }
+          } else {
+            console.log(`Payment ${paymentId} already processed, skipping`);
+          }
+        } catch (dbError) {
+          console.error('Error processing successful payment:', dbError);
+        }
+      }
+      
+      return res.json({ 
+        status: paymentData.status,
+        amount: paymentData.amount,
+        description: paymentData.description,
+        paid: paymentData.paid,
+        metadata: metadata
+      });
+    } catch (error) {
+      console.error('Error checking YooKassa payment status:', error);
+      handleError(res, error);
+    }
+  });
+
+  // Вебхук для получения уведомлений от ЮКассы
+  apiRouter.post("/webhook/yookassa", async (req, res) => {
+    const signature = req.headers['x-payment-sha1-signature'] as string;
+    const body = JSON.stringify(req.body);
+    
+    // Проверяем подпись запроса
+    if (!signature || !yookassa.verifyWebhookSignature(body, signature)) {
+      console.error('Invalid webhook signature');
+      return res.status(400).json({ error: 'Invalid signature' });
+    }
+    
+    try {
+      const event = req.body.event;
+      const paymentId = req.body.object.id;
+      
+      console.log(`Received YooKassa webhook event: ${event} for payment ${paymentId}`);
+      
+      if (event === 'payment.succeeded') {
+        // Получаем информацию о платеже
+        const paymentData = await yookassa.getPayment(paymentId);
+        console.log('Webhook payment data:', JSON.stringify(paymentData, null, 2));
+        
+        // Проверяем наличие метаданных
+        const metadata = paymentData.metadata || {};
+        const userId = metadata.userId;
+        const paymentType = metadata.type;
+        
+        // Если у нас нет ID пользователя в метаданных, пропускаем обработку
+        if (!userId) {
+          console.warn('Payment webhook: Missing userId in metadata for payment', paymentId);
+          return res.status(200).send();
+        }
+        
+        // Проверяем, был ли этот платеж уже обработан ранее
+        const existingTransactions = await storage.getUserWalletTransactions(userId);
+        const alreadyProcessed = existingTransactions.some(t => t.transaction_id === paymentId);
+        
+        if (!alreadyProcessed) {
+          console.log(`Processing payment ${paymentId} for user ${userId} with type ${paymentType}`);
+          
+          // Обрабатываем платеж в зависимости от типа
+          if (paymentType === 'deposit') {
+            // Добавляем средства на счет пользователя
+            await storage.depositToWallet(
+              userId,
+              Number(paymentData.amount.value),
+              "Пополнение через ЮКассу (вебхук)",
+              paymentId
+            );
+            
+            console.log(`Webhook: Wallet deposited: ${paymentData.amount.value} руб. for user ${userId}`);
+            
+            // Уведомляем пользователя о пополнении
+            notifyUser(userId, {
+              type: 'wallet_updated',
+              message: `Ваш счет пополнен на ${paymentData.amount.value} руб.`
+            });
+          } else if (paymentType === 'withdraw') {
+            // Списываем средства со счета пользователя
+            await storage.withdrawFromWallet(
+              userId,
+              Number(paymentData.amount.value),
+              "Вывод средств через ЮКассу (вебхук)",
+              paymentId
+            );
+            
+            console.log(`Webhook: Wallet withdrawal: ${paymentData.amount.value} руб. for user ${userId}`);
+            
+            // Уведомляем пользователя о выводе средств
+            notifyUser(userId, {
+              type: 'wallet_updated',
+              message: `С вашего счета выведено ${paymentData.amount.value} руб.`
+            });
+          } else if (paymentType === 'full_game') {
+            // Добавляем запись о покупке полной версии игры с суммой платежа и ID транзакции
+            await storage.addFullGamePurchase({
+              userId: userId,
+              amount: Number(paymentData.amount.value), // Используем сумму из платежа
+              transaction_id: paymentId, // Сохраняем ID транзакции
+              purchased_at: new Date()
+            });
+            
+            console.log(`Webhook: Full game purchased by user ${userId} for ${paymentData.amount.value} руб.`);
+            
+            // Также добавляем активность о покупке
+            await storage.createActivity({
+              userId: userId,
+              type: 'full_game_purchase',
+              description: "Покупка полной версии игры",
+              pointsEarned: 100, // Бонусные очки за покупку
+              coinsEarned: 500   // Бонусные монеты за покупку
+            });
+            
+            // Уведомляем пользователя о покупке полной версии
+            notifyUser(userId, {
+              type: 'full_game_purchased',
+              message: 'Поздравляем! Вы приобрели полную версию игры.'
+            });
+          } else {
+            console.warn(`Webhook: Unknown payment type: ${paymentType} for paymentId ${paymentId}`);
+          }
+        } else {
+          console.log(`Webhook: Payment ${paymentId} already processed, skipping`);
+        }
+      }
+      
+      return res.status(200).send();
+    } catch (error) {
+      console.error('Error processing YooKassa webhook:', error);
+      return res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // Register the API router with prefix
+  app.use("/api", apiRouter);
+
+  // Обработчик запросов от ЮКассы через URL /yookassa (не через API)
+  app.post("/yookassa", async (req, res) => {
+    try {
+      console.log('Получен запрос от ЮКассы на /yookassa:', JSON.stringify(req.body));
+      
+      // Проверяем, что запрос содержит необходимые данные
+      const yookassaEvent = req.body;
+      if (!yookassaEvent || !yookassaEvent.status) {
+        console.error('Получен некорректный запрос от ЮКассы:', yookassaEvent);
+        return res.status(400).json({ error: 'Некорректный формат данных' });
+      }
+      
+      // Получаем данные о платеже
+      const status = yookassaEvent.status;
+      const amount = yookassaEvent.amount?.value || 0;
+      const userId = yookassaEvent.metadata?.userId || yookassaEvent.metadata?.user_id;
+      
+      if (!userId) {
+        console.error('В запросе от ЮКассы отсутствует ID пользователя:', yookassaEvent);
+        return res.status(400).json({ error: 'Отсутствует ID пользователя' });
+      }
+      
+      console.log(`ЮКасса платеж: статус=${status}, сумма=${amount}, пользователь=${userId}`);
+      
+      // Создаем запись о платеже независимо от статуса
+      const productType = yookassaEvent.metadata?.product || yookassaEvent.metadata?.type || 'other';
+      console.log(`Тип продукта: ${productType}`);
+      
+      // Обработка платежа в зависимости от статуса
+      if (status === 'succeeded') {
+        console.log('Платеж успешен, обрабатываем...');
+        
+        // Проверяем, не был ли этот платеж уже обработан
+        const existingTransactions = await storage.getUserWalletTransactions(userId);
+        const alreadyProcessed = existingTransactions.some(t => t.transaction_id === yookassaEvent.id);
+        
+        if (!alreadyProcessed) {
+          // Обрабатываем платеж в зависимости от типа продукта
+          if (productType === 'deposit' || productType === 'premium') {
+            // Пополнение кошелька или покупка премиум-подписки
+            await storage.depositToWallet(
+              userId,
+              Number(amount),
+              productType === 'premium' ? "Покупка премиум подписки" : "Пополнение кошелька",
+              yookassaEvent.id
+            );
+            
+            console.log(`Успешно зачислено ${amount} руб. пользователю ${userId}`);
+            
+            // Если это премиум подписка, добавляем соответствующую запись
+            if (productType === 'premium' || productType === 'full_game') {
+              await storage.addFullGamePurchase({
+                userId: userId,
+                amount: Number(amount),
+                transaction_id: yookassaEvent.id
+              });
+              
+              console.log(`Добавлена запись о покупке полной версии игры для пользователя ${userId}`);
+            }
+          } else if (productType === 'withdraw') {
+            // Вывод средств
+            await storage.withdrawFromWallet(
+              userId,
+              Number(amount),
+              "Вывод средств",
+              yookassaEvent.id
+            );
+            
+            console.log(`Успешно списано ${amount} руб. у пользователя ${userId}`);
+          }
+        } else {
+          console.log(`Платеж ${yookassaEvent.id} уже был обработан ранее`);
+        }
+      } else if (status === 'canceled') {
+        // Обработка отмененных платежей
+        const reason = yookassaEvent.cancellation_details?.reason || 'unknown';
+        console.log(`Платеж отменен по причине: ${reason}`);
+      }
+      
+      return res.status(200).json({ result: 'success' });
+    } catch (error) {
+      console.error('Ошибка при обработке запроса от ЮКассы:', error);
+      return res.status(500).json({ error: 'Внутренняя ошибка сервера' });
+    }
+  });
+
+  const httpServer = createServer(app);
+
+  // Настройка веб-сокетов для обновления данных в реальном времени
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+
+  // Подключения пользователей по telegramId
+  const connections = new Map<string, WebSocket[]>();
+
+  wss.on('connection', (ws: WebSocket) => {
+    // Идентификатор подключения не установлен до получения сообщения
+    let clientId: string | null = null;
+
+    ws.on('message', (message: any) => {
+      try {
+        const data = JSON.parse(message.toString());
+
+        // Обработка идентификации пользователя
+        if (data.type === 'identify' && data.telegramId) {
+          clientId = data.telegramId;
+
+          if (clientId) {
+            // Сохраняем подключение пользователя
+            if (!connections.has(clientId)) {
+              connections.set(clientId, []);
+            }
+            const userConnections = connections.get(clientId);
+            if (userConnections) {
+              userConnections.push(ws);
+            }
+          }
+
+          // Подтверждаем успешное подключение
+          ws.send(JSON.stringify({ type: 'connection_successful', message: 'Подключено к серверу' }));
+        }
+      } catch (err) {
+        console.error('Ошибка при обработке сообщения WebSocket:', err);
+      }
+    });
+
+    // Обработка закрытия подключения
+    ws.on('close', () => {
+      if (clientId) {
+        // Удаляем подключение из списка подключений пользователя
+        const userConnections = connections.get(clientId) || [];
+        const index = userConnections.indexOf(ws);
+        if (index !== -1) {
+          userConnections.splice(index, 1);
+        }
+
+        // Если у пользователя больше нет подключений, удаляем запись
+        if (userConnections.length === 0) {
+          connections.delete(clientId);
+        }
+      }
+    });
+  });
+
+  // Создаем функцию для отправки уведомлений пользователям
+  const notifyUser = (telegramId: string, data: any) => {
+    const userConnections = connections.get(telegramId) || [];
+    userConnections.forEach((ws) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(data));
+      }
+    });
+  };
+
+  return httpServer;
+}

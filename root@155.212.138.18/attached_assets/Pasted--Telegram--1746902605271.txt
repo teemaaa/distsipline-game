@@ -1,0 +1,41 @@
+Если у тебя не отображается аватарка из Telegram, то, скорее всего, проблема в одном из следующих пунктов:
+
+1. Убедись, что user.photo_url действительно есть
+Telegram WebApp передаёт photo_url в initDataUnsafe.user.photo_url, но только если пользователь разрешил это, и если ты получаешь данные напрямую от Telegram WebApp, а не от своего бэка.
+
+2. Где ошибка в твоём коде:
+alt={user.nickname  user.username}
+Должно быть:
+alt={user.nickname || user.username}
+А ещё желательно добавить avatar_url в UserContext, если ты получаешь Telegram-данные из WebApp API.
+
+3. Решение: подставлять photo_url из Telegram WebApp
+Если ты используешь Telegram WebApp API, то можешь получить photo_url напрямую при инициализации пользователя, вот пример:
+UserContext.tsx (или где ты инициализируешь пользователя):
+const telegramUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
+
+const user = {
+  telegram_id: telegramUser?.id,
+  username: telegramUser?.username,
+  nickname: telegramUser?.first_name,
+  avatar_url: telegramUser?.photo_url, // <-- ВАЖНО!
+  // другие поля...
+};
+
+4. Проверка: выводи console.log(user) в ProfilePage
+Добавь временно:
+console.log('User data:', user);
+Если avatar_url там пустой — значит Telegram его не прислал. Тогда:
+
+5. Альтернатива: получить аватарку через Telegram Bot API
+Если пользователь начал диалог с ботом, ты можешь получить user_id и вызывать метод:
+GET https://api.telegram.org/bot<YOUR_BOT_TOKEN>/getUserProfilePhotos?user_id=<USER_ID> (https://api.telegram.org/bot)
+Это даёт file_id, по которому можно получить фото:
+GET https://api.telegram.org/file/bot<YOUR_BOT_TOKEN>/<file_path> (https://api.telegram.org/file/bot)
+Но это требует серверной части.
+
+Итог:
+Проверь user.avatar_url — он должен приходить из initDataUnsafe.user.photo_url.
+Исправь синтаксис user.nickname user.username на user.nickname || user.username.
+Если photo_url не приходит — можно подтянуть фото через Telegram Bot API, но это делается с сервера.
+Хочешь пример, как через сервер (Node.js / Express) получить фото Telegram-пользователя через Bot API?

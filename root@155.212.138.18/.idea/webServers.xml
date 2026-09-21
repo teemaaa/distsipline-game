@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="WebServers">
+    <option name="servers">
+      <webServer id="dccb1552-5477-40f2-9bb7-2728748b05d4" name="bog-distsipliny">
+        <fileTransfer rootFolder="/var/www/html" accessType="SFTP" host="81.200.119.93" port="22" sshConfigId="c8d40b7a-1cf5-4b55-844a-ee290ac63854" sshConfig="root@81.200.119.93:22 password">
+          <advancedOptions>
+            <advancedOptions dataProtectionLevel="Private" keepAliveTimeout="0" passiveMode="true" shareSSLContext="true" />
+          </advancedOptions>
+        </fileTransfer>
+      </webServer>
+    </option>
+  </component>
+</project>
