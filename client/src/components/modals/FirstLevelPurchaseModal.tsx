@@ -20,7 +20,7 @@ export default function FirstLevelPurchaseModal({
   const [isActivatingTrial, setIsActivatingTrial] = useState(false);
   const [isBuyingFull, setIsBuyingFull] = useState(false);
 
-  const isBlocked = !user || +user.level === 0 || (+user.level === 1 && user.first_level_demo_days === 0 && !user.allLevelsUnlocked);
+  const isBlocked = Boolean(user && (+user.level === 0 || (+user.level === 1 && Number(user.first_level_demo_days) <= 0 && !user.allLevelsUnlocked)));
 
   const handleStartFreeTrial = async () => {
     if (!user) return;
@@ -94,7 +94,7 @@ export default function FirstLevelPurchaseModal({
       >
         <DialogHeader className="text-center">
           <DialogTitle className="text-xl font-bold">
-            {user?.level === 0 ? "Добро пожаловать в игру!" : "Пробный период завершён"}
+            {user && +user.level === 0 ? "Добро пожаловать в игру!" : "Пробный период завершён"}
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground mt-1">
             {user?.level === 0 
@@ -105,7 +105,7 @@ export default function FirstLevelPurchaseModal({
 
         <div className="space-y-4 my-2">
           {/* Вариант 1: Бесплатный доступ (только для новичков) */}
-          {(!user || +user.level === 0) && (
+          {Boolean(user && +user.level === 0) && (
             <div className="border-2 border-blue-400 bg-blue-50/60 rounded-2xl p-4 flex flex-col justify-between shadow-sm">
               <div>
                 <div className="flex items-center justify-between mb-1">
@@ -131,7 +131,7 @@ export default function FirstLevelPurchaseModal({
             </div>
           )}
 
-          {(!user || +user.level === 0) && (
+          {Boolean(user && +user.level === 0) && (
             <div className="text-center text-xs text-gray-400 font-semibold tracking-wider">ИЛИ</div>
           )}
 

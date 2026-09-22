@@ -24,3 +24,7 @@ yarn-debug.log*
 # Загрузки пользователей (тяжелые файлы)
 server/uploads/
 server/telegram/uploads/
+node_modules/
+dist/
+.env
+*.log

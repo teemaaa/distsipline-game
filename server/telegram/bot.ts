@@ -129,20 +129,20 @@ class TelegramBot {
       {
         text: `🎮 ЗАХОДИ В ИГРУ`,
         web_app: {
-          url: `${process.env.WEB_APP_URL || 'https://bog-distsipliny.ru'}/?telegram_id=${telegramId}`
+          url: `${process.env.WEB_APP_URL || 'https://bog-distsipliny.ru/game'}/?telegram_id=${telegramId}`
         }
       },
     ],
     [{
       text: `🌐 Ссылка на стартовую страницу`,
-      url: `${process.env.WEB_APP_URL || 'https://bog-distsipliny.ru'}/start`
+      url: `${process.env.WEB_APP_URL || 'https://bog-distsipliny.ru/game'}/start`
     }]
   ] : [
     [
       {
         text: `🎮 ЗАХОДИ В ИГРУ`,
         web_app: {
-          url: `${process.env.WEB_APP_URL || 'https://bog-distsipliny.ru'}/?telegram_id=${telegramId}`
+          url: `${process.env.WEB_APP_URL || 'https://bog-distsipliny.ru/game'}/?telegram_id=${telegramId}`
         }
       },
     ]
@@ -157,7 +157,7 @@ class TelegramBot {
         const username = ctx.from?.username || '';
         if (!userId) return;
 
-        const webUrl = 'https://bog-distsipliny.ru/game?auth_tg_id=' + userId + '&username=' + encodeURIComponent(username);
+        const webUrl = 'https://bog-distsipliny.ru/gamegame?auth_tg_id=' + userId + '&username=' + encodeURIComponent(username);
 
         await ctx.reply(
           '🎮 *Веб-версия «Бог Дисциплины»*\n\nНажмите кнопку ниже, чтобы открыть игру в браузере под вашим аккаунтом:',
@@ -181,7 +181,7 @@ class TelegramBot {
         const username = ctx.from?.username || '';
         if (!userId) return;
 
-        const webUrl = 'https://bog-distsipliny.ru/game?auth_tg_id=' + userId + '&username=' + encodeURIComponent(username);
+        const webUrl = 'https://bog-distsipliny.ru/gamegame?auth_tg_id=' + userId + '&username=' + encodeURIComponent(username);
 
         await ctx.reply(
           '🎮 *Веб-версия «Бог Дисциплины»*\n\nНажмите кнопку ниже, чтобы открыть игру в браузере под вашим аккаунтом:',
@@ -396,7 +396,7 @@ class TelegramBot {
 
         // await this.sendMainMenu(telegramId)
 
-      const webAppUrl = process.env.WEB_APP_URL || 'https://bog-distsipliny.ru';
+      const webAppUrl = process.env.WEB_APP_URL || 'https://bog-distsipliny.ru/game';
 
       const bottomBar = Markup.keyboard([
         [Markup.button.webApp('🎮 Войти в игру', webAppUrl)],
@@ -499,7 +499,7 @@ class TelegramBot {
       try {
         const telegramId = ctx.from.id.toString();
         const duels = await storage.getDuels(telegramId);
-        const webAppUrl = process.env.WEB_APP_URL || 'https://bog-distsipliny.ru';
+        const webAppUrl = process.env.WEB_APP_URL || 'https://bog-distsipliny.ru/game';
 
         // Исключаем только завершенные, отмененные и удаленные
         const activeDuels = (duels || []).filter(d => 
@@ -583,7 +583,7 @@ class TelegramBot {
   
   // Хелпер нижней клавиатуры
     const getBottomBar = () => {
-      const webAppUrl = process.env.WEB_APP_URL || 'https://bog-distsipliny.ru';
+      const webAppUrl = process.env.WEB_APP_URL || 'https://bog-distsipliny.ru/game';
       return Markup.keyboard([
         [Markup.button.webApp('🎮 Войти в игру', webAppUrl)],
         ['👤 Мой профиль', '⚔️ Мои дуэли']
@@ -593,7 +593,7 @@ class TelegramBot {
     // Хелпер сборки карточки дуэли (3 кнопки)
     const renderDuelCard = async (telegramId: string) => {
       const duels = await storage.getDuels(telegramId);
-      const webAppUrl = process.env.WEB_APP_URL || 'https://bog-distsipliny.ru';
+      const webAppUrl = process.env.WEB_APP_URL || 'https://bog-distsipliny.ru/game';
 
       const activeDuels = (duels || []).filter(d => 
         d.status !== 'completed' && d.status !== 'cancelled' && d.status !== 'deleted'

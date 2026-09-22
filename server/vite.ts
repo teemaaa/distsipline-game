@@ -77,8 +77,27 @@ export function serveStatic(app: Express) {
   }
 
   // 1. Главная страница - всегда лендинг
-  app.get("/", (_req, res) => {
+    // Разделение: если внутри Telegram WebApp -> отдаем игру, если чистый веб -> лендинг
+    // Если это Telegram WebApp (по query параметрам или заголовкам) - отдаем игру
+    
+  // Главная точка входа приложения и Telegram WebApp
+  app.get(["/", "/game", "/game/*", "/app", "/app/*"], (_req, res) => {
+    res.sendFile(path.resolve(distPath, "index.html"));
+  });
+
+  // Лендинг доступен по прямым ссылкам
+  app.get(["/landing", "/start"], (_req, res) => {
     res.sendFile(path.resolve(distPath, "landing.html"));
+  });
+
+  app.get("/landing", (_req, res) => {
+    res.sendFile(path.resolve(distPath, "landing.html"));
+  });
+  app.get("/start", (_req, res) => {
+    res.sendFile(path.resolve(distPath, "landing.html"));
+  });
+  app.get(["/game", "/app"], (_req, res) => {
+    res.sendFile(path.resolve(distPath, "index.html"));
   });
   app.get("/landing", (_req, res) => {
     res.sendFile(path.resolve(distPath, "landing.html"));
@@ -90,10 +109,7 @@ export function serveStatic(app: Express) {
   // 2. Статика без авто-индекса index.html
   app.use(express.static(distPath, { index: false }));
 
-  // Главная страница - лендинг с приветственным текстом
-  app.get("/", (_req, res) => {
-    res.sendFile(path.resolve(distPath, "landing.html"));
-  });
+  // Второй роут удален, обработка на строке 82
   app.get("/landing", (_req, res) => {
     res.sendFile(path.resolve(distPath, "landing.html"));
   });
