@@ -393,8 +393,8 @@ export default function LevelProgressCard({ user, refetchUser }: LevelProgressCa
       <LevelCompletionModal
         isOpen={isLevelCompletionModalOpen}
         onClose={handleCloseModal}
-        currentLevel={currentLevel - 1}
-        nextLevel={nextLevel - 1}
+        currentLevel={currentLevel}
+        nextLevel={nextLevel}
         levelPrice={nextLevelPrice}
         onOpenShop={handleOpenShop}
       />
