@@ -50,8 +50,8 @@ export default function AdminPage() {
     fullGame: boolean,
     notVisited: boolean,
   }>({
-    dateStart: null,
-    dateEnd: null,
+    dateStart: new Date().toISOString().split("T")[0],
+    dateEnd: new Date().toISOString().split("T")[0],
     isVip: -1,
     level: -1,
     firstLevel: false,
@@ -208,27 +208,26 @@ export default function AdminPage() {
   }, [dateStart, dateEnd])
 
   const getPersons = async () => {
-    setPersonsLoading(true)
-    const dateEndTomorrow = personsFilter.dateEnd ? new Date(personsFilter.dateEnd) : null;
-    if (dateEndTomorrow) {
-      dateEndTomorrow.setDate(dateEndTomorrow.getDate() + 1);
+    setPersonsLoading(true);
+    try {
+      const response = await fetch("/api/admin-panel/persons", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...personsFilter,
+          adminToken: localStorage.getItem("admin")
+        })
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setPersons(Array.isArray(data) ? data : []);
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setPersonsLoading(false);
     }
-    const response = await fetch(`/api/admin-panel/persons`, {
-      method: 'post',
-      headers: {'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        ...personsFilter,
-        dateEnd: dateEndTomorrow,
-        adminToken: localStorage.getItem('admin')
-      })
-    });
-    if (response.ok) {
-      const data = await response.json();
-      setPersons([...data])
-    }
-    setPersonsLoading(false);
-  }
+  };
 
   const getMailings = async () => {
     setPersonsLoading(true)
@@ -254,7 +253,7 @@ export default function AdminPage() {
   }
 
   useEffect(() => {
-    getMailings().then(() => getPersons().then())
+    getPersons(); getMailings();
   }, [personsFilter])
 
   useEffect(() => {
@@ -271,16 +270,22 @@ export default function AdminPage() {
   }, [mailingType]);
 
   const clearPersonsFilter = () => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    const day = String(now.getDate()).padStart(2, "0");
+    const defaultStart = `${year}-${month}-01`;
+    const defaultEnd = `${year}-${month}-${day}`;
     setPersonsFilter({
-      dateStart: null,
-      dateEnd: null,
+      dateStart: defaultStart,
+      dateEnd: defaultEnd,
       isVip: -1,
       level: -1,
       firstLevel: false,
       fullGame: false,
       notVisited: false,
-    })
-  }
+    });
+  };
 
   const removeUser = async (userID: string) => {
     setPersonsLoading(true);
@@ -591,7 +596,7 @@ export default function AdminPage() {
 
   if (!isAdmin) {
     return (
-      <div className="container mx-auto p-4 sm:p-6">
+      <div className="container mx-auto p-4 sm:p-6 notranslate" translate="no">
         <div className="text-center py-12">
           <Shield className="mx-auto h-12 w-12 text-red-500 mb-4" />
           <h2 className="text-xl font-semibold text-gray-800 mb-2">
@@ -831,14 +836,14 @@ export default function AdminPage() {
                                                   target="_blank">@{person.username}</a></u></b>
 
                 {person.is_vip && <b><br/>VIP</b>}
-                <br/>Дата регистрации: <b>{new Date(person.registrationDate).toLocaleDateString()}</b>
+                {person.registrationDate ? <><br/>Дата регистрации: <b>{new Date(person.registrationDate).toLocaleDateString()}</b></> : null}
                 {person.visited ? <><br/>
                   Последняя активность: <b>{new Date(person.lastActivityDate).toLocaleDateString()}</b>
                   {person.level === 0 ? <b><br/>Игра не начата</b> :
                       <><br/>Текущий уровень: <b>{person.level}</b></>}
                   {person.level !== 0 && <><br/>Кол-во дней текущего уровня: <b>{person.progressDays}</b></>}
                   {person.firstLevelUnlocked && <b><br/>Приобретён 1 уровень</b>}
-                  {person.allLevelsUnlocked && <b><br/>Приобретена подписка на полную версию до {person.fullGameEndDate ? `до ${new Date(person.fullGameEndDate).toLocaleDateString()}` : "бессрочно"} </b>}
+                  {person.allLevelsUnlocked && <b><br/>Приобретена подписка на полную версию {person.fullGameEndDate ? `${new Date(person.fullGameEndDate).toLocaleDateString()}` : "бессрочно"} </b>}
                 </> : <b><br/>Ещё не заходил(а) в игру</b>}
 
               </CardDescription>

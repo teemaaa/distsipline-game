@@ -101,7 +101,7 @@ export default function BlogPage() {
         </CardHeader>
       </Card>
       {!postsLoading && posts.length === 0 && <Card className={`mt-3 bg-accent`}>
-        <CardContent className="pt-4 text-lg">Блог пока пуст.<br/>Переходите на <a className="font-bold underline" href="https://t.me/weakness_is_banned" target="_blank" rel="noopener noreferrer">телеграм-канал</a> создателя игры</CardContent>
+        <CardContent className="pt-4 text-lg">Блог пока пуст.<br/>Переходите на <a className="font-bold underline" href="https://t.me/weakness_is_banned" target="_blank" rel="noopener noreferrer"><a href="https://t.me/bogdiscipliny" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); if (window.Telegram?.WebApp?.openTelegramLink) { window.Telegram.WebApp.openTelegramLink("https://t.me/bogdiscipliny"); } else { window.open("https://t.me/bogdiscipliny", "_blank"); } }} className="text-blue-600 underline font-semibold cursor-pointer">телеграм-канал</a></a> создателя игры</CardContent>
       </Card>}
       {postsLoading ? <LoadingSpinner size="large" /> : <>
         {posts?.map(post => <Card className={`mt-3 post-card ${post.pinned ? 'bg-accent' : ''}`} key={post.message_id}>

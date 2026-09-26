@@ -60,6 +60,7 @@ export default function ReferralsList({ userId }: ReferralsListProps) {
             progress,
             user: {
               ...referral.user,
+              level: userData.level || referral.user.level || 1,
               allLevelsUnlocked: userData.allLevelsUnlocked
             }
           };

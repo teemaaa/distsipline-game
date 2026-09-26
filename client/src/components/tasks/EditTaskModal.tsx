@@ -41,6 +41,7 @@ export default function EditTaskModal({ isOpen, onClose, task }: EditTaskModalPr
   const [deadline, setDeadline] = useState('');
   const [notifyBefore, setNotifyBefore] = useState<number>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [applyToAll, setApplyToAll] = useState(false);
   const [telegramNotificationsEnabled, setTelegramNotificationsEnabled ] = useState(false);
 
   useEffect(() => {
@@ -112,7 +113,8 @@ export default function EditTaskModal({ isOpen, onClose, task }: EditTaskModalPr
         title: title.trim(),
         description: description.trim() || null,
         deadline: taskDeadline,
-        notify_before: taskDeadline ? notifyBeforeValues[notifyBefore] : null, // Включая 0 минут (ВО ВРЕМЯ СОБЫТИЯ)
+        notify_before: taskDeadline ? notifyBeforeValues[notifyBefore] : null,
+        applyToAll: applyToAll, // Включая 0 минут (ВО ВРЕМЯ СОБЫТИЯ)
       };
 
       console.log('Отправляемые данные для обновления задачи:', taskData);
@@ -251,6 +253,19 @@ export default function EditTaskModal({ isOpen, onClose, task }: EditTaskModalPr
             )}
             </div>
           </ScrollArea>
+
+                    <div className="flex items-center space-x-2 pt-3 pb-2 px-1">
+            <input
+              type="checkbox"
+              id="applyToAll"
+              checked={applyToAll}
+              onChange={(e) => setApplyToAll(e.target.checked)}
+              className="w-4 h-4 rounded border-gray-300 text-primary focus:ring-primary cursor-pointer"
+            />
+            <label htmlFor="applyToAll" className="text-sm font-medium leading-none cursor-pointer">
+              Применить ко всем повторяющимся заданиям
+            </label>
+          </div>
 
           <DialogFooter>
             <Button type="submit" disabled={isSubmitting}>
