@@ -82,6 +82,9 @@ export function serveStatic(app: Express) {
     
   // Главная точка входа приложения и Telegram WebApp
   app.get(["/", "/game", "/game/*", "/app", "/app/*"], (_req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
     res.sendFile(path.resolve(distPath, "index.html"));
   });
 
@@ -97,6 +100,9 @@ export function serveStatic(app: Express) {
     res.sendFile(path.resolve(distPath, "landing.html"));
   });
   app.get(["/game", "/app"], (_req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
     res.sendFile(path.resolve(distPath, "index.html"));
   });
   app.get("/landing", (_req, res) => {
@@ -119,6 +125,9 @@ export function serveStatic(app: Express) {
 
   // fall through to index.html if the file doesn't exist
   app.use("*", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
     res.sendFile(path.resolve(distPath, "index.html"));
   });
 }

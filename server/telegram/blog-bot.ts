@@ -33,8 +33,8 @@ class BlogTelegramBot {
   private botUsername: string = '';
 
   constructor() {
-    if (!process.env.ADMIN_BOT_TOKEN) {
-      throw new Error('ADMIN_BOT_TOKEN не указан в переменных окружения');
+    if (!process.env.BLOG_BOT_TOKEN) {
+      throw new Error('BLOG_BOT_TOKEN не указан в переменных окружения');
     }
 
     try {
