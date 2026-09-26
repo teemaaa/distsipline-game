@@ -25,6 +25,13 @@ export default function BlogPage() {
   const [postsLoading, setPostsLoading] = useState(false);
   const [likeLoading, setLikeLoading] = useState<number|null>(null);
   const [dislikeLoading, setDislikeLoading] = useState<number|null>(null);
+  const [sortOrder, setSortOrder] = useState<"desc" | "asc">(() => (localStorage.getItem("blog_sort_order") as "desc" | "asc") || "desc");
+
+  const toggleSortOrder = () => {
+    const next = sortOrder === "desc" ? "asc" : "desc";
+    setSortOrder(next);
+    localStorage.setItem("blog_sort_order", next);
+  };
 
   const fetchPosts = async () => {
     setPostsLoading(true);
@@ -89,12 +96,30 @@ export default function BlogPage() {
     }).catch(() => setDislikeLoading(null))
   }
 
+  
+  const sortedPosts = [...posts].sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    const timeA = new Date(a.date).getTime() || a.message_id;
+    const timeB = new Date(b.date).getTime() || b.message_id;
+    return sortOrder === "asc" ? timeA - timeB : timeB - timeA;
+  });
+
   return (
     <div className="container max-w-4xl mx-auto py-6 mt-0">
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-2xl">Блог создателя игры</CardTitle>
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-2xl">Блог создателя игры</CardTitle>
+            <button
+              onClick={toggleSortOrder}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border bg-background hover:bg-muted transition-colors text-foreground shadow-sm"
+              title="Переключить порядок постов"
+            >
+              <ArrowDownUp className="w-3.5 h-3.5" />
+              <span>{sortOrder === "asc" ? "Сначала №1" : "Сначала новые"}</span>
+            </button>
+          </div>
           {/*<CardDescription>*/}
           {/*  от создателя игры*/}
           {/*</CardDescription>*/}
@@ -104,7 +129,7 @@ export default function BlogPage() {
         <CardContent className="pt-4 text-lg">Блог пока пуст.<br/>Переходите на <a className="font-bold underline" href="https://t.me/weakness_is_banned" target="_blank" rel="noopener noreferrer"><a href="https://t.me/bogdiscipliny" target="_blank" rel="noopener noreferrer" onClick={(e) => { e.preventDefault(); if (window.Telegram?.WebApp?.openTelegramLink) { window.Telegram.WebApp.openTelegramLink("https://t.me/bogdiscipliny"); } else { window.open("https://t.me/bogdiscipliny", "_blank"); } }} className="text-blue-600 underline font-semibold cursor-pointer">телеграм-канал</a></a> создателя игры</CardContent>
       </Card>}
       {postsLoading ? <LoadingSpinner size="large" /> : <>
-        {posts?.map(post => <Card className={`mt-3 post-card ${post.pinned ? 'bg-accent' : ''}`} key={post.message_id}>
+        {sortedPosts?.map(post => <Card className={`mt-3 post-card ${post.pinned ? 'bg-accent' : ''}`} key={post.message_id}>
           <CardDescription className="text-gray-500 my-3 mx-4">
             {new Date(post.date).toLocaleDateString()}
           </CardDescription>
