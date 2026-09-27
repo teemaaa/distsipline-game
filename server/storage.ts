@@ -3188,6 +3188,11 @@ export class DatabaseStorage implements IStorage {
     await db.update(blog).set({dislikes: blogDislikes - 1}).where(eq(blog.message_id, id));
   }
 
+  async updateBlogPostText(id: number, text: string): Promise<boolean> {
+    const res = await db.update(blog).set({ text }).where(eq(blog.message_id, id));
+    return true;
+  }
+
   async deleteBlogPost(id: number) {
     await db.delete(blog).where(eq(blog.message_id, id));
   }

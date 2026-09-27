@@ -14,12 +14,14 @@ import { finished } from 'stream/promises';
 interface BotContext extends Context {
   session?: {
     referrerId?: string | null;
+    editingPostId?: number | null;
   };
 }
 
 // Константы для callback-данных
 const POST_ID_PREFIX_DEL = 'post_id_del:';
 const POST_ID_PREFIX_PIN = 'post_id_pin:';
+const POST_ID_PREFIX_EDIT = 'post_id_edit:';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -47,7 +49,7 @@ class BlogTelegramBot {
 
     // Включаем сессию для хранения данных пользователя
     this.bot.use(session({
-      defaultSession: () => ({referrerId: null})
+      defaultSession: () => ({referrerId: null, editingPostId: null})
     }));
 
     // Настраиваем команды и действия
@@ -208,6 +210,13 @@ class BlogTelegramBot {
       }
     });
 
+        this.bot.command('cancel', async (ctx) => {
+      if (ctx.session) {
+        ctx.session.editingPostId = null;
+      }
+      await ctx.reply('Редактирование отменено.');
+    });
+
     this.bot.on(message('text'), async (ctx) => {
       try {
         console.log(`[TELEGRAM] Получено текстовое сообщение от пользователя ID: ${ctx.from.id}`);
@@ -217,17 +226,29 @@ class BlogTelegramBot {
 
         let user = await storage.getAdminByTelegramId(telegramId);
         if (!user) {
-          await ctx.reply(
-            `У вас нет статуса администратора. Публикация запрещена`
-          );
+          await ctx.reply('У вас нет статуса администратора. Публикация запрещена');
           return;
         }
-        console.log(ctx.message);
+
         const text = ctx.message.text;
         const entities = ctx.message.entities;
+        const formattedText = this.getFormattedText(entities, text);
+
+        // Режим редактирования существующего поста
+        if (ctx.session?.editingPostId) {
+          const editPostId = ctx.session.editingPostId;
+          ctx.session.editingPostId = null;
+
+          const updatingMsg = await ctx.reply("Обновление текста поста...");
+          await (storage as any).updateBlogPostText(editPostId, formattedText);
+          await ctx.deleteMessage(updatingMsg.message_id);
+
+          await ctx.reply(`✅ Текст поста #${editPostId} успешно обновлен!`);
+          return;
+        }
+
         const message_id = ctx.message.message_id;
         const date = new Date();
-        const formattedText = this.getFormattedText(entities, text);
 
         const sentLoadingMessage = await ctx.reply("Текст загружается для публикации. Пожалуйста подождите...");
 
@@ -236,7 +257,6 @@ class BlogTelegramBot {
         await ctx.deleteMessage(sentLoadingMessage.message_id);
 
         await this.sendAdminNotificationWithCompleteButton([telegramId], `Пост "${text.slice(0, 20) + '...'}" успешно опубликован`, message_id);
-
 
       } catch (error) {
         console.error(`[TELEGRAM] Ошибка при получении текстового сообщения в блог:`, error);
@@ -410,6 +430,25 @@ class BlogTelegramBot {
       return true;
     });
 
+    // Обработчик действия "Редактировать"
+    this.bot.action(new RegExp(`^${POST_ID_PREFIX_EDIT}(\\d+)$`), async (ctx) => {
+      try {
+        const postId = parseInt(ctx.match[1]);
+        if (!ctx.session) {
+          ctx.session = {};
+        }
+        ctx.session.editingPostId = postId;
+        await ctx.answerCbQuery();
+        await ctx.reply(
+          `✏️ Вы выбрали редактирование поста #${postId}.\n\nОтправьте в ответ новый текст сообщения (со всеми нужными выделениями и форматированием).\n\nДля отмены введите /cancel.`
+        );
+      } catch (error) {
+        console.error('[TELEGRAM] Ошибка при переходе в режим редактирования:', error);
+        await ctx.answerCbQuery('Произошла ошибка при запуске редактирования.');
+      }
+      return true;
+    });
+
     // Обработчик действия "Закрепить"
     this.bot.action(new RegExp(`^${POST_ID_PREFIX_PIN}(\\d+)$`), async (ctx) => {
       try {
@@ -419,8 +458,13 @@ class BlogTelegramBot {
         await ctx.deleteMessage( sentLoadingMessage.message_id);
         const callbackMessage = ctx.callbackQuery.message;
         const keyboard = Markup.inlineKeyboard([
-          Markup.button.callback('❌ Удалить', `${POST_ID_PREFIX_DEL}${postId}`),
-          Markup.button.callback(pinned ? '📌 Открепить' : '📌 Закрепить', `${POST_ID_PREFIX_PIN}${postId}`)
+          [
+            Markup.button.callback('❌ Удалить', `${POST_ID_PREFIX_DEL}${postId}`),
+            Markup.button.callback(pinned ? '📌 Открепить' : '📌 Закрепить', `${POST_ID_PREFIX_PIN}${postId}`)
+          ],
+          [
+            Markup.button.callback('✏️ Редактировать', `${POST_ID_PREFIX_EDIT}${postId}`)
+          ]
         ]);
         await ctx.editMessageText(
           callbackMessage.text,
@@ -478,8 +522,13 @@ class BlogTelegramBot {
       for (let i = 0; i < userIds.length; i++) {
         try {
         const keyboard = Markup.inlineKeyboard([
-          Markup.button.callback('❌ Удалить', `${POST_ID_PREFIX_DEL}${postId}`),
-          Markup.button.callback('📌 Закрепить', `${POST_ID_PREFIX_PIN}${postId}`)
+          [
+            Markup.button.callback('❌ Удалить', `${POST_ID_PREFIX_DEL}${postId}`),
+            Markup.button.callback('📌 Закрепить', `${POST_ID_PREFIX_PIN}${postId}`)
+          ],
+          [
+            Markup.button.callback('✏️ Редактировать', `${POST_ID_PREFIX_EDIT}${postId}`)
+          ]
         ]);
         await this.bot.telegram.sendMessage(userIds[i], message, {
           parse_mode: 'Markdown',
