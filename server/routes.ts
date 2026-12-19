@@ -29,6 +29,8 @@ import {
   emojis,
   badges,
   activities,
+  game_levels,
+  gameLevels,
   user_achievements,
   user_game_progress,
   user_wallpapers,
@@ -37,7 +39,7 @@ import {
   wallet_transactions, referrals, admins, user_robokassa_payments, full_game_purchases,
   mailings, mailing_messages, user_mailings, user_ratings, RatingSeason
 } from "@shared/schema";
-import {and, eq, not, or, desc, sql, inArray, gte, lt, between, lte, ne, arrayContains} from "drizzle-orm";
+import {and, eq, not, or, desc, asc, sql, inArray, gte, lt, between, lte, ne, arrayContains, isNull, isNotNull} from "drizzle-orm";
 import { db } from "./db";
 import robokassa from "./robokassa";
 // Import admin routes
@@ -47,8 +49,8 @@ import adminNotificationService from "./telegram/admin-notifications.ts"
 import {boolean, integer, text} from "drizzle-orm/pg-core";
 import adminBot from "./telegram/admin-bot.ts";
 import {getStartForClientDay} from "./utils/timezone.ts";
-import telegramBot from "./telegram/bot.ts";
 import * as process from "process";
+import { checkAndResetUserStreak } from "./services/streakService";
 
 import multer from "multer";
 import path from "path";
@@ -165,10 +167,43 @@ export async function registerRoutes(app: Express): Promise<Server> {
   apiRouter.get("/users/:telegramId", async (req, res) => {
     try {
       const telegramId = req.params.telegramId;
-      const user = await storage.getUserByTelegramId(telegramId);
+      await checkAndResetUserStreak(telegramId);
+      let user = await storage.getUserByTelegramId(telegramId);
 
       if (!user) {
-        return res.status(404).json({ message: "User not found" });
+        console.log(`[API] Авто-создание нового пользователя: ${telegramId}`);
+        const username = req.query.username as string || `user${Math.floor(Math.random() * 10000)}`;
+        try {
+          user = await storage.createUser({
+            telegram_id: telegramId,
+            username: username,
+            nickname: username,
+            level: 0,
+            days_completed: 0,
+            coins: 0,
+            language: "ru",
+            earned_points: 0,
+            rubles: 0,
+            medals: [],
+            consecutive_days: 0,
+            skipLevelReset: false,
+            notifications_enabled: false,
+            is_great: false,
+            allLevelsUnlocked: false,
+            custom_wallpaper: null,
+            is_vip: false,
+            visited: false,
+            first_level_demo_days: 0,
+            timezone_offset: -180
+          } as any);
+        } catch (createErr) {
+          console.error(`[API] Ошибка при авто-создании пользователя ${telegramId}:`, createErr);
+          // Если гонка создания уже произошла
+          user = await storage.getUserByTelegramId(telegramId);
+          if (!user) {
+            return res.status(404).json({ message: "User not found" });
+          }
+        }
       }
 
       return res.json(user);
@@ -470,6 +505,158 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return res.json({
         success: true,
         message: "Защита от сброса успешно приобретена",
+        user: updatedUser,
+      });
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Эндпоинт для спасения стрика (использование защиты 1 раз за уровень)
+  apiRouter.post("/users/:telegramId/rescue-streak", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const user = await storage.getUserByTelegramId(telegramId);
+      if (!user) {
+        return res.status(404).json({ success: false, message: "Пользователь не найден" });
+      }
+
+      const [progress] = await db
+        .select()
+        .from(user_game_progress)
+        .where(
+          and(
+            eq(user_game_progress.userId, telegramId),
+            eq(user_game_progress.levelId, user.level)
+          )
+        )
+        .limit(1);
+
+      if (progress?.shield_used_in_level) {
+        return res.status(400).json({
+          success: false,
+          message: "Защита на этом уровне уже была использована",
+        });
+      }
+
+      const PROTECTION_PRICE = 250;
+      let newCoins = user.coins || 0;
+
+      if (user.skipLevelReset) {
+        // У пользователя уже есть купленная защита — списываем её
+        await storage.updateUser(telegramId, { skipLevelReset: false });
+      } else {
+        // Покупаем защиту за монеты
+        if (newCoins < PROTECTION_PRICE) {
+          return res.status(400).json({
+            success: false,
+            message: "Недостаточно монет для покупки защиты (требуется " + PROTECTION_PRICE + " монет)",
+          });
+        }
+        newCoins -= PROTECTION_PRICE;
+        await storage.updateUser(telegramId, { coins: newCoins });
+        await storage.createActivity({
+          userId: telegramId,
+          type: "shield_purchased",
+          description: "Покупка защиты для спасения стрика за " + PROTECTION_PRICE + " монет",
+          pointsEarned: 0,
+          coinsEarned: -PROTECTION_PRICE,
+        });
+      }
+
+      const now = new Date();
+      if (progress) {
+        await db
+          .update(user_game_progress)
+          .set({
+            shield_used_in_level: true,
+            pending_streak_rescue: false,
+            saved_day: now,
+          })
+          .where(eq(user_game_progress.id, progress.id));
+      }
+
+      await db
+        .update(users)
+        .set({
+          shield_used_in_level: true,
+          pending_streak_rescue: false,
+        })
+        .where(eq(users.telegram_id, telegramId));
+
+      await storage.createActivity({
+        userId: telegramId,
+        type: "shield_activated",
+        description: "Использована защита для сохранения прогресса уровня " + user.level,
+        pointsEarned: 0,
+        coinsEarned: 0,
+      });
+
+      const updatedUser = await storage.getUserByTelegramId(telegramId);
+      return res.json({
+        success: true,
+        message: "Стрик успешно сохранён!",
+        user: updatedUser,
+      });
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // Эндпоинт для подтверждения сброса прогресса пользователем
+  apiRouter.post("/users/:telegramId/confirm-reset-streak", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const user = await storage.getUserByTelegramId(telegramId);
+      if (!user) {
+        return res.status(404).json({ success: false, message: "Пользователь не найден" });
+      }
+
+      const now = new Date();
+      const [progress] = await db
+        .select()
+        .from(user_game_progress)
+        .where(
+          and(
+            eq(user_game_progress.userId, telegramId),
+            eq(user_game_progress.levelId, user.level)
+          )
+        )
+        .limit(1);
+
+      if (progress) {
+        await db
+          .update(user_game_progress)
+          .set({
+            progress_days: 1,
+            levelStartDate: now,
+            saved_day: null,
+            pending_streak_rescue: false,
+          })
+          .where(eq(user_game_progress.id, progress.id));
+      }
+
+      await db
+        .update(users)
+        .set({
+          days_completed: 1,
+          pending_streak_rescue: false,
+        })
+        .where(eq(users.telegram_id, telegramId));
+
+      await storage.createActivity({
+        userId: telegramId,
+        type: "level_reset",
+        description: "Прогресс уровня " + user.level + " сброшен на День 1 пользователем",
+        pointsEarned: 0,
+        coinsEarned: 0,
+        createdAt: now,
+      });
+
+      const updatedUser = await storage.getUserByTelegramId(telegramId);
+      return res.json({
+        success: true,
+        message: "Прогресс сброшен на День 1",
         user: updatedUser,
       });
     } catch (error) {
@@ -873,6 +1060,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   apiRouter.get("/users/:telegramId/tasks", async (req, res) => {
     try {
       const telegramId = req.params.telegramId;
+      await checkAndResetUserStreak(telegramId);
       const tasks = await storage.getTasks(telegramId);
       return res.json(tasks);
     } catch (error) {
@@ -1002,15 +1190,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }).where(eq(users.telegram_id, userId));
 
       // Инициализируем прогресс для 1 уровня, если еще нет
-      const existingProgress = await storage.getUserGameProgress(userId);
-      if (!existingProgress || existingProgress.length === 0) {
-        await storage.createUserGameProgress({
-          userId: userId,
-          levelId: 1,
-          progress_days: 0,
-          completed: false,
-          levelStartDate: new Date()
-        });
+      const existingProgress = await storage.getUserLevelProgress(userId, 1);
+      if (!existingProgress) {
+        await storage.updateUserGameProgress(userId, 1, 0);
       }
 
       await storage.createActivity({
@@ -1028,33 +1210,128 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  apiRouter.get("/users/:telegramId/tasks/level-counts", async (req,res) => {
+  apiRouter.get("/users/:telegramId/tasks/level-counts", async (req, res) => {
     try {
       const userId = req.params.telegramId;
-      const user = await storage.getUserByTelegramId(userId)
+      await checkAndResetUserStreak(userId);
+      const user = await storage.getUserByTelegramId(userId);
       
-      //защита
       if (!user) {
-        return res.json({planedTasks: [], progressTasksCount: 0, maxTasksPerCount: 5, tasksPeerDay: 5});
+        return res.json({
+          planedTasks: [],
+          progressTasksCount: 0,
+          maxTasksPerCount: 7,
+          tasksPeerDay: 1,
+          daysCompleted: 0,
+          daysRequired: 7,
+          availableSlots: 7,
+          totalAvailableSlots: 7,
+          remainingTasks: 7,
+          canCreate: true
+        });
       }
 
-      const tasks = await storage.getTasks(userId);
-      // if (user.level === 0) return res.json({planedTasks: [], progressTasksCount: 0, maxTasksPerCount: 0, tasksPeerDay: 0});
-      if (user.level === 0) user.level = 1;
-      const level = await storage.getGameLevelByLevel(user.level);
-      const userProgress = await storage.getUserGameProgress(userId);
-      const levelProgress = userProgress ? userProgress.find(elem => elem.levelId === user.level) : null;
-      const planedTasks = tasks.filter(task => (
-          (!levelProgress || !levelProgress.levelStartDate || task.deadline >= levelProgress.levelStartDate) && task.status === "pending"
-      ));
-      if (!levelProgress) {
-        return res.json({planedTasks: planedTasks, progressTasksCount: 0, maxTasksPerCount: level.days_required * level.tasks_per_day, tasksPeerDay: level.tasks_per_day});
+      const userLevel = user.level === 0 ? 1 : user.level;
+      const tasksPeerDay = userLevel;
+      const daysRequired = userLevel * 7;
+      const maxTasksPerCount = userLevel * daysRequired;
+      const daysCompleted = user.days_completed || 0;
+      const remainingDaysOfLevel = Math.max(1, daysRequired - daysCompleted);
+
+      const userOffset = user.timezone_offset ?? -180;
+      const getUserLocalDateStr = (date: Date, offsetMinutes: number = -180) => {
+        const localTime = new Date(date.getTime() - (offsetMinutes * 60000));
+        return localTime.toISOString().split("T")[0];
+      };
+
+      // Все не отмененные задачи пользователя
+      const allUserTasks = await db
+        .select()
+        .from(tasks)
+        .where(
+          and(
+            eq(tasks.userId, userId),
+            not(eq(tasks.status, "cancelled"))
+          )
+        );
+
+      // Получаем дату старта текущего уровня пользователя
+      const [progress] = await db
+        .select()
+        .from(user_game_progress)
+        .where(
+          and(
+            eq(user_game_progress.userId, userId),
+            eq(user_game_progress.levelId, userLevel)
+          )
+        );
+      const levelStartDate = progress?.levelStartDate ? new Date(progress.levelStartDate) : null;
+      if (levelStartDate) levelStartDate.setHours(0, 0, 0, 0);
+
+      const levelTasks = allUserTasks.filter(t => {
+        if (!levelStartDate || !t.deadline) return true;
+        return new Date(t.deadline).getTime() >= levelStartDate.getTime();
+      });
+
+      const now = new Date();
+      const todayStr = getUserLocalDateStr(now, userOffset);
+
+      const levelEndDate = new Date(now.getTime());
+      levelEndDate.setHours(0, 0, 0, 0);
+      levelEndDate.setDate(levelEndDate.getDate() + remainingDaysOfLevel);
+      levelEndDate.setHours(23, 59, 59, 999);
+
+      const completedLevelCount = levelTasks.filter(t => t.status === "completed").length;
+      const activeLevelCount = allUserTasks.filter(t => t.status === "pending").length;
+      const levelRemainingSlots = Math.max(0, maxTasksPerCount - (completedLevelCount + activeLevelCount));
+
+      // Формируем daySlots для всех дней начиная с сегодняшнего
+      const daySlots: { dateStr: string; taskCount: number; availableSlots: number }[] = [];
+      const daysToScan = Math.max(30, daysRequired);
+
+      for (let i = 0; i < daysToScan; i++) {
+        const d = new Date(now.getTime() + (i * 24 * 60 * 60 * 1000));
+        const dStr = getUserLocalDateStr(d, userOffset);
+
+        const tasksOnDay = allUserTasks.filter(t => {
+          if (!t.deadline) return false;
+          if (t.status !== "pending" && t.status !== "completed") return false;
+          return getUserLocalDateStr(new Date(t.deadline), userOffset) === dStr;
+        });
+
+        const dayCount = tasksOnDay.length;
+        const freeSlots = Math.max(0, tasksPeerDay - dayCount);
+        daySlots.push({ dateStr: dStr, taskCount: dayCount, availableSlots: freeSlots });
       }
-      if (!userProgress || userProgress.length === 0) return res.json({planedTasks: planedTasks, progressTasksCount: 0,
-        maxTasksPerCount: level.days_required * level.tasks_per_day, tasksPeerDay: level.tasks_per_day});
-      return res.json({planedTasks: planedTasks,
-        progressTasksCount: levelProgress.progress_days * level.tasks_per_day,
-        maxTasksPerCount: level.days_required * level.tasks_per_day, tasksPeerDay: level.tasks_per_day});
+
+      // Проверяем задачи на сегодня (pending + completed)
+      const todayTasks = allUserTasks.filter(t => {
+        if (!t.deadline) return false;
+        if (t.status !== "pending" && t.status !== "completed") return false;
+        return getUserLocalDateStr(new Date(t.deadline), userOffset) === todayStr;
+      });
+      const todayTasksCount = todayTasks.length;
+      const todayCompletedCount = todayTasks.filter(t => t.status === "completed").length;
+      const isTodayPlanCompleted = todayCompletedCount >= tasksPeerDay;
+      const finalAvailableSlots = levelRemainingSlots;
+      const canCreate = finalAvailableSlots > 0;
+      const planedTasks = allUserTasks.filter(t => t.status === "pending");
+
+      return res.json({
+        planedTasks,
+        progressTasksCount: Math.min(maxTasksPerCount, completedLevelCount),
+        maxTasksPerCount,
+        tasksPeerDay,
+        daysCompleted,
+        daysRequired,
+        availableSlots: finalAvailableSlots,
+        totalAvailableSlots: finalAvailableSlots,
+        remainingTasks: finalAvailableSlots,
+        canCreate,
+        todayTasksCount,
+        todayCompletedCount,
+        daySlots
+      });
 
     } catch (error) {
       handleError(res, error);
@@ -1136,6 +1413,73 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.log("Creating task, request body:", req.body);
       const taskData = insertTaskSchema.parse(req.body);
       console.log("Parsed task data:", taskData);
+
+      // Валидация дневного лимита задач по уровню пользователя
+      if (taskData.deadline && taskData.userId) {
+        const user = await storage.getUserByTelegramId(taskData.userId);
+        const level = user?.level ? await storage.getGameLevelByLevel(user.level) : null;
+        const levelTasksPerDay = level?.tasks_per_day || user?.level || 1;
+
+        // Определяем локальную дату задачи в таймзоне пользователя (формат YYYY-MM-DD)
+        const targetDate = new Date(taskData.deadline);
+        const userOffset = user?.timezone_offset ?? -180; // смещение в минутах (по умолч. МСК -180)
+        const targetLocalDate = new Date(targetDate.getTime() - userOffset * 60 * 1000);
+        const targetDateStr = targetLocalDate.toISOString().slice(0, 10);
+
+        // По правилам игры задачи ставятся строго заранее, начиная с завтрашнего дня
+        const now = new Date();
+        const userLocalNow = new Date(now.getTime() - userOffset * 60 * 1000);
+        const todayStr = userLocalNow.toISOString().slice(0, 10);
+        if (targetDateStr <= todayStr) {
+          return res.status(400).json({
+            message: "Задачи можно планировать только заранее, начиная с завтрашнего дня"
+          });
+        }
+
+        // Получаем все задачи пользователя с дедлайном
+        const allUserTasks = await db
+          .select()
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.userId, taskData.userId),
+              not(isNull(tasks.deadline))
+            )
+          );
+
+        // 1. Проверка на дубликат: только активные (pending) задачи на это же время
+        const normTitle = taskData.title.trim().toLowerCase();
+        const targetTime = targetDate.getTime();
+        const isDuplicate = allUserTasks.some(t => {
+          if (t.status !== "pending" || !t.deadline) return false;
+          if (t.title.trim().toLowerCase() !== normTitle) return false;
+          const tTime = new Date(t.deadline).getTime();
+          return Math.abs(tTime - targetTime) < 60 * 1000;
+        });
+
+        if (isDuplicate) {
+          console.warn(`[DUPLICATE TASK PREVENTED] User ${taskData.userId} already has pending task "${taskData.title}" at ${taskData.deadline}`);
+          return res.status(400).json({
+            message: `Задача "${taskData.title}" на это время уже существует`
+          });
+        }
+
+        // 2. Считаем задачи на этот же локальный день (pending + completed)
+        const activeDayTasks = allUserTasks.filter(t => {
+          if (t.status === "cancelled" || !t.deadline) return false;
+          if (t.status !== "pending" && t.status !== "completed") return false;
+          const tDate = new Date(t.deadline);
+          const tLocalDate = new Date(tDate.getTime() - userOffset * 60 * 1000);
+          return tLocalDate.toISOString().slice(0, 10) === targetDateStr;
+        });
+
+        if (activeDayTasks.length >= levelTasksPerDay) {
+          return res.status(400).json({
+            message: `На эту дату уже запланирован максимум задач (${levelTasksPerDay} из ${levelTasksPerDay})`
+          });
+        }
+      }
+
       const newTask = await storage.createTask(taskData);
       console.log("New task created:", newTask);
       return res.status(201).json(newTask);
@@ -1148,7 +1492,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   apiRouter.get("/check-server-timezone", async (req, res) => {
     const serverDate = new Date();
     return res.json({offset: serverDate.getTimezoneOffset()});
-  })
+  });
+
+  apiRouter.post("/client-error", (req, res) => {
+    console.error("🔥 [BROWSER CLIENT ERROR]:", JSON.stringify(req.body, null, 2));
+    return res.json({ ok: true });
+  });
 
   apiRouter.patch("/tasks/:id", async (req, res) => {
     try {
@@ -1158,6 +1507,187 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const updates = updateSchema.parse(req.body);
       console.log("Parsed task updates:", updates);
 
+      // Ветка 1: Завершение задачи (status: "completed")
+      if (updates.status === "completed") {
+        const existingTask = await storage.getTaskById(id);
+        if (!existingTask) {
+          return res.status(404).json({ message: "Task not found" });
+        }
+
+        // Идемпотентность: если задача уже выполнена, возвращаем её
+        if (existingTask.status === "completed") {
+          return res.json(existingTask);
+        }
+
+        const user = await storage.getUserByTelegramId(existingTask.userId);
+        const userOffset = user?.timezone_offset ?? -180;
+
+        // Функция приведения к локальной строке даты 'YYYY-MM-DD' с учетом user.timezone_offset (в минутах)
+        const getUserLocalDateStr = (date: Date, offsetMinutes: number = -180) => {
+          const localTime = new Date(date.getTime() - (offsetMinutes * 60000));
+          return localTime.toISOString().split("T")[0];
+        };
+
+        const taskLocalDate = getUserLocalDateStr(new Date(existingTask.deadline || new Date()), userOffset);
+        const currentLocalDate = getUserLocalDateStr(new Date(), userOffset);
+
+        console.log(`[TASK COMPLETE CHECK] Task ${id}: taskLocalDate=${taskLocalDate}, currentLocalDate=${currentLocalDate}, offset=${userOffset}`);
+
+        // Запрещено закрывать задачу ТОЛЬКО если локальный день задачи строго больше текущего локального дня
+        if (taskLocalDate > currentLocalDate) {
+          return res.status(400).json({
+            message: "Нельзя выполнить задачу, запланированную на будущий день."
+          });
+        }
+
+        const completedDate = updates.completedAt ? new Date(updates.completedAt) : new Date();
+
+        // Оборачиваем закрытие задачи и прогресс в транзакцию БД
+        const updatedTask = await db.transaction(async (tx) => {
+          const [t] = await tx
+            .update(tasks)
+            .set({
+              status: "completed",
+              completedAt: completedDate
+            })
+            .where(eq(tasks.id, id))
+            .returning();
+
+          if (!user) return t;
+
+          const userId = user.telegram_id;
+          const userLevelNum = user.level === 0 ? 1 : user.level;
+
+          // Получаем параметры уровня
+          const gameLevelRows = await tx
+            .select()
+            .from(gameLevels)
+            .where(eq(gameLevels.level, userLevelNum))
+            .limit(1);
+          const currentGameLevel = gameLevelRows[0] || (await storage.getGameLevelByLevel(userLevelNum));
+          const tasksRequiredPerDay = currentGameLevel?.tasks_per_day || userLevelNum || 1;
+
+          // Все выполненные задачи пользователя
+          const allUserCompleted = await tx
+            .select({ id: tasks.id, completedAt: tasks.completedAt })
+            .from(tasks)
+            .where(and(eq(tasks.userId, userId), eq(tasks.status, "completed")));
+
+          // Подсчитываем количество выполненных задач именно за СЕГОДНЯШНИЙ день пользователя
+          const completedTodayCount = allUserCompleted.filter(item => {
+            if (!item.completedAt) return false;
+            return getUserLocalDateStr(new Date(item.completedAt), userOffset) === currentLocalDate;
+          }).length;
+
+          // Проверяем, начислялся ли уже прогресс дня СЕГОДНЯ
+          const progressActivitiesToday = await tx
+            .select({ id: activities.id, createdAt: activities.createdAt })
+            .from(activities)
+            .where(and(eq(activities.userId, userId), eq(activities.type, "level_progress")));
+
+          const alreadyProgressedToday = progressActivitiesToday.some(item => {
+            if (!item.createdAt) return false;
+            return getUserLocalDateStr(new Date(item.createdAt), userOffset) === currentLocalDate;
+          });
+
+          console.log(`[PROGRESS CHECK] user=${userId}, level=${userLevelNum}, completedToday=${completedTodayCount}, required=${tasksRequiredPerDay}, alreadyProgressedToday=${alreadyProgressedToday}`);
+
+          // Инкрементируем прогресс ТОЛЬКО когда выполнены ВСЕ задачи дневной нормы за этот день
+          // и прогресс за этот день еще не начислялся
+          if (completedTodayCount >= tasksRequiredPerDay && !alreadyProgressedToday) {
+            const levelId = currentGameLevel?.id || 1;
+            const progressRows = await tx
+              .select()
+              .from(user_game_progress)
+              .where(and(eq(user_game_progress.userId, userId), eq(user_game_progress.levelId, levelId)))
+              .limit(1);
+
+            const currentProgressDays = progressRows[0]?.progress_days ?? 0;
+            const newProgressDays = currentProgressDays + 1;
+
+            if (progressRows.length > 0) {
+              await tx
+                .update(user_game_progress)
+                .set({ progress_days: newProgressDays, last_updated: new Date() })
+                .where(eq(user_game_progress.id, progressRows[0].id));
+            } else {
+              await tx.insert(user_game_progress).values({
+                userId,
+                levelId,
+                progress_days: newProgressDays,
+                completed: false,
+                last_updated: new Date()
+              });
+            }
+
+            await tx
+              .update(users)
+              .set({
+                days_completed: newProgressDays,
+                coins: (user.coins || 0) + 10,
+                earned_points: (user.earned_points || 0) + 5,
+                level: user.level === 0 ? 1 : user.level
+              })
+              .where(eq(users.telegram_id, userId));
+
+            try {
+              await tx.insert(activities).values({
+                userId,
+                type: "level_progress",
+                description: `Прогресс уровня ${userLevelNum} увеличен на 1 день`,
+                pointsEarned: 5,
+                coinsEarned: 10,
+                createdAt: new Date()
+              });
+            } catch (errAct) {
+              console.error("Ошибка при сохранении активности level_progress:", errAct);
+            }
+          } else {
+            // Если дневная норма еще не закрыта или уже начислена — начисляем базовые баллы за задачу
+            await tx
+              .update(users)
+              .set({
+                earned_points: (user.earned_points || 0) + 5,
+                level: user.level === 0 ? 1 : user.level
+              })
+              .where(eq(users.telegram_id, userId));
+          }
+
+          // Ежедневная награда за первую выполненную задачу сегодня
+          if (completedTodayCount === 1) {
+            await tx
+              .update(users)
+              .set({
+                coins: (user.coins || 0) + 20
+              })
+              .where(eq(users.telegram_id, userId));
+
+            try {
+              await tx.insert(activities).values({
+                userId,
+                type: "daily_reward",
+                description: "Ежедневная награда за выполнение задач",
+                pointsEarned: 0,
+                coinsEarned: 20,
+                createdAt: new Date()
+              });
+            } catch (_) {}
+          }
+
+          return t;
+        });
+
+        // Асинхронно обновляем вторичные достижения вне транзакции, чтобы не блокировать ответ
+        try {
+          storage.updateTasksRelatedAchievements(existingTask.userId).catch(console.error);
+          storage.updateStreaksAchievements(existingTask.userId).catch(console.error);
+        } catch (_) {}
+
+        console.log("Task completed successfully:", updatedTask);
+        return res.json(updatedTask);
+      }
+
+      // Ветка 2: Обычное обновление параметров задачи (не завершение)
       const updatedTask = await storage.updateTask(id, updates);
 
       // Массовое обновление одинаковых задач (applyToAll)
@@ -1182,7 +1712,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
             if (t.id === updatedTask.id) continue;
 
             const patchData: any = {};
-            // Гарантированно обновляем описание
             if ("description" in req.body) {
               patchData.description = req.body.description;
             }
@@ -1192,7 +1721,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
             if (targetHours !== null && t.deadline) {
               const currentD = new Date(t.deadline);
               currentD.setHours(targetHours, targetMinutes, 0, 0);
-              // timestamp column expects string or Date instance matching schema
               patchData.deadline = currentD;
             }
 
@@ -1210,377 +1738,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Task not found" });
       }
 
-      // If task is completed, update level progress and days completed counter
-      if (updates.status === "completed") {
-        const userId = updatedTask.userId;
-        const user = await storage.getUserByTelegramId(userId);
-
-        if (user) {
-          // Set completedAt if not already set
-          if (!updates.completedAt) {
-            updates.completedAt = new Date().toISOString();
-          }
-
-          // Get current game level
-          const currentGameLevel = await storage.getGameLevelByLevel(
-            user.level === 0 ? 1 : user.level,
-          );
-
-          // Если уровень нулевой, то начинаем первый уровень
-          if (user?.level === 0) {
-            await storage.updateUser(userId, {
-              level: 1,
-            });
-          }
-
-          if (currentGameLevel) {
-            // Get or create progress for current level
-            let progress = await storage.getUserLevelProgress(
-              userId,
-              currentGameLevel.id,
-            );
-            if (!progress) {
-              progress = await storage.updateUserGameProgress(
-                userId,
-                currentGameLevel.id,
-                0,
-              );
-            } else {
-              // Increment progress if this is the first task completed today
-              const today = getStartForClientDay(user);
-
-              const completedTasksToday = await db
-                .select()
-                .from(tasks)
-                .where(
-                  and(
-                    eq(tasks.userId, userId),
-                    eq(tasks.status, "completed"),
-                    gte(tasks.completedAt, today)
-                  ),
-                );
-
-              // Проверяем, было ли обновление прогресса сегодня
-              const progressUpdatedToday = await db
-                .select()
-                .from(activities)
-                .where(
-                  and(
-                    eq(activities.userId, userId),
-                    eq(activities.type, "level_progress"),
-                    // Проверяем, что активность создана сегодня
-                    gte(activities.createdAt, today)
-                  ),
-                );
-
-              console.log(progressUpdatedToday);
-              console.log(currentGameLevel.tasks_per_day)
-                console.log(completedTasksToday.length, currentGameLevel.tasks_per_day, !progress.completed, progressUpdatedToday.length === 0);
-
-              // Если прогресс сегодня еще не был обновлен, обновляем его
-              if (
-                completedTasksToday.length >= currentGameLevel.tasks_per_day &&
-                !progress.completed &&
-                progressUpdatedToday.length === 0
-              ) {
-                console.log(
-                  `Обновляем прогресс уровня, выполнено задач сегодня: ${completedTasksToday.length}/${currentGameLevel.tasks_per_day}`,
-                );
-
-                await storage.updateUserGameProgress(
-                  userId,
-                  currentGameLevel.id,
-                  progress.progress_days + 1,
-                );
-
-                // Обновляем days_completed в таблице пользователя для синхронизации с progress_days
-                await storage.updateUser(userId, {
-                  days_completed: progress.progress_days + 1,
-                  coins: (user?.coins || 0) + 10,
-                });
-
-                // Добавляем запись в активность
-                await db.insert(activities).values({
-                  userId,
-                  type: "level_progress",
-                  description: `Прогресс уровня ${user.level} увеличен на 1 день`,
-                  pointsEarned: 5,
-                  coinsEarned: 10,
-                  createdAt: new Date(),
-                });
-              }
-            }
-          }
-
-          // Award stars (earned_points) for completing a task
-          const starsToAward = 5; // Base stars for completing a task
-          await storage.updateUser(userId, {
-            earned_points: (user.earned_points || 0) + starsToAward,
-          });
-
-          // Add activity for earning stars
-          await storage.createActivity({
-            userId: userId,
-            type: "stars_earned",
-            description: `Получено ${starsToAward} звезд за выполнение задачи`,
-            pointsEarned: starsToAward,
-            coinsEarned: 0,
-          });
-
-          const today = getStartForClientDay(user);
-
-          // const taskCompletedDate = new Date(updates.completedAt);
-          // taskCompletedDate.setHours(0, 0, 0, 0);
-
-          // Get current level progress to check if this is the first task
-          const currentLevel = await storage.getGameLevelByLevel(user.level === 0 ? 1 : user.level );
-          if (currentLevel) {
-            const currentProgress = await storage.getUserLevelProgress(
-              userId,
-              currentLevel.id,
-            );
-            // const taskCompletedDate = new Date(updates.completedAt);
-            // taskCompletedDate.setHours(0, 0, 0, 0);
-
-            // If this is the first completed task for this level (progress_days is 0)
-            if (currentProgress && currentProgress.progress_days === 0) {
-              // Start counting days from the first task completion
-              await storage.updateUserGameProgress(
-                userId,
-                currentLevel.id,
-                (user?.level === 1 || user?.level === 0) ? 1 : 0, // Для первого уровня завершаем 1 день, так как это первая задача
-              );
-              
-              // Обновляем days_completed в таблице пользователя для синхронизации с progress_days
-              await storage.updateUser(userId, {
-                days_completed: (user?.level === 1 || user?.level === 0) ? 1 : 0, // Для первого уровня завершаем 1 день, так как это первая задача
-              });
-            } else if (currentProgress) {
-              // Получаем все выполненные задачи пользователя за текущий день
-              const completedTasksToday = await db
-                .select()
-                .from(tasks)
-                .where(
-                  and(
-                    eq(tasks.userId, userId),
-                    eq(tasks.status, "completed"),
-                    // Проверяем, что задача выполнена сегодня
-                    gte(tasks.completedAt, today)
-                  ),
-                );
-
-              // Проверяем, выполнено ли необходимое количество задач для текущего уровня
-              // tasks_per_day - сколько задач нужно выполнять в день на этом уровне
-              // Если счетчик выполненных задач за сегодня >= требуемому количеству,
-              // и это первая задача, достигающая необходимого порога
-              if (completedTasksToday.length >= currentLevel.tasks_per_day) {
-                // Получаем самую последнюю дату завершенной задачи до сегодняшнего дня
-                const previousDayTasks = await db
-                  .select()
-                  .from(tasks)
-                  .where(
-                    and(
-                      eq(tasks.userId, userId),
-                      eq(tasks.status, "completed"),
-                      // Задача выполнена до сегодняшнего дня
-                        lte(tasks.completedAt, today)
-                    ),
-                  )
-                  .orderBy(desc(tasks.completedAt))
-                  .limit(1);
-
-                // Проверяем, было ли обновление прогресса сегодня
-                // Это нужно чтобы не обновлять прогресс несколько раз за день
-                const progressUpdatedToday = await db
-                  .select()
-                  .from(activities)
-                  .where(
-                    and(
-                      eq(activities.userId, userId),
-                      eq(activities.type, "level_progress"),
-                      // Проверяем, что активность создана сегодня
-                      gte(activities.createdAt, today)
-                    ),
-                  );
-
-                // Если прогресс сегодня еще не обновлялся
-                if (progressUpdatedToday.length === 0) {
-                  if (previousDayTasks.length > 0) {
-                    const lastTaskDate = new Date(
-                      previousDayTasks[0].completedAt,
-                    );
-                    //lastTaskDate.setHours(0, 0, 0, 0);
-
-                    // Если предыдущая задача выполнена вчера (без пропуска дней)
-                    const oneDayInMs = 24 * 60 * 60 * 1000;
-                    if (
-                      today.getTime() - lastTaskDate.getTime() <=
-                      oneDayInMs
-                    ) {
-                      // Увеличиваем счетчик дней прогресса
-                      await storage.updateUserGameProgress(
-                        userId,
-                        currentLevel.id,
-                        currentProgress.progress_days + 1,
-                      );
-
-                      // Обновляем days_completed в таблице пользователя для синхронизации с progress_days
-                      await storage.updateUser(userId, {
-                        days_completed: currentProgress.progress_days + 1,
-                        coins: (user?.coins || 0) + 10,
-                      });
-
-                      // Добавляем запись в активность для отслеживания обновлений прогресса
-                      await db.insert(activities).values({
-                        userId,
-                        type: "level_progress",
-                        description: `Прогресс уровня ${user.level} увеличен на 1 день`,
-                        pointsEarned: 5,
-                        coinsEarned: 10,
-                        createdAt: new Date(),
-                      });
-                    } else {
-                      // Пропущен день, но есть защита от сброса
-                      if (user.skipLevelReset) {
-                        // Используем защиту и увеличиваем счетчик прогресса
-                        await storage.updateUserGameProgress(
-                          userId,
-                          currentLevel.id,
-                          currentProgress.progress_days + 1,
-                            today,
-                        );
-
-                        // Обновляем days_completed в таблице пользователя для синхронизации с progress_days
-                        // и отключаем защиту от сброса после использования
-                        await storage.updateUser(userId, {
-                          skipLevelReset: false,
-                          days_completed: currentProgress.progress_days + 1
-                        });
-
-                        // Добавляем запись в активность
-                        await db.insert(activities).values({
-                          userId,
-                          type: "level_protection_used",
-                          description:
-                            "Использована защита от сброса прогресса",
-                          pointsEarned: 0,
-                          coinsEarned: 0,
-                          createdAt: new Date(),
-                        });
-                      }
-                      // Если защиты нет, прогресс будет сброшен через отдельный эндпоинт
-                    }
-                  } else {
-                    // Если это первая завершенная задача после начала отсчета и уровень первый,
-                    // то увеличиваем прогресс на день
-                    if (user?.level === 1) {
-                      await storage.updateUserGameProgress(
-                          userId,
-                          currentLevel.id,
-                          currentProgress.progress_days + 1,
-                      );
-
-                      // Обновляем days_completed в таблице пользователя для синхронизации с progress_days
-                      await storage.updateUser(userId, {
-                        days_completed: currentProgress.progress_days + 1,
-                        coins: (user?.coins || 0) + 10,
-                      });
-
-                      // Добавляем запись в активность
-                      await db.insert(activities).values({
-                        userId,
-                        type: "level_progress",
-                        description: `Прогресс уровня ${user.level} увеличен на 1 день`,
-                        pointsEarned: 5,
-                        coinsEarned: 10,
-                        createdAt: new Date()
-                      });
-                    }
-                  }
-                }
-              }
-            }
-          }
-
-
-          // Get tasks completed today for daily rewards
-          const tasksCompletedToday = await db
-            .select()
-            .from(tasks)
-            .where(
-              and(
-                eq(tasks.userId, userId),
-                eq(tasks.status, "completed"),
-                  gte(tasks.completedAt, today)
-              ),
-            );
-
-          console.log(
-            `Tasks completed today: ${tasksCompletedToday.length}, Current task ID: ${updatedTask.id}`,
-          );
-
-          // Проверяем, является ли эта задача первой выполненной сегодня
-          // Это первая задача, если других задач нет или если в списке только текущая задача
-          const isFirstTaskToday =
-            tasksCompletedToday.length === 0 ||
-            (tasksCompletedToday.length === 1 &&
-              tasksCompletedToday[0].id === updatedTask.id);
-
-          // Если это первая задача, выполненная сегодня и уровень 1, увеличиваем счетчик дней
-          if (isFirstTaskToday) {
-            console.log(
-              `This is the first task completed today by user ${userId}`,
-            );
-
-            // if (user?.level === 1) {
-            //   // Увеличиваем счетчик дней активности пользователя
-            //   const newDaysCompleted = (user.days_completed || 0) + 1;
-            //
-            //   const updatedUser = await storage.updateUser(userId, {
-            //     days_completed: newDaysCompleted,
-            //   });
-            //
-            //   console.log(
-            //       `Updated user days completed to ${newDaysCompleted}`,
-            //   );
-            // }
-
-            // Начисляем 20 монет за выполнение первой задачи за день
-            const currentCoins = user.coins || 0;
-            const newCoins = currentCoins + 20;
-
-            // Создаем запись о получении монет
-            await storage.createActivity({
-              userId: userId,
-              type: "daily_reward",
-              description: "Ежедневная награда за выполнение задач",
-              pointsEarned: 0,
-              coinsEarned: 20,
-            });
-
-            console.log(
-              `Added 20 coins. New balance: ${newCoins}`,
-            );
-
-            // Обновляем достижения, связанные со стабильностью выполнения задач
-            await storage.updateStreaksAchievements(userId);
-          }
-
-          // Убираем дублирующую логику, так как мы уже обновили прогресс выше
-          // Для отладки добавим в лог текущее состояние
-          const userGameLevel = await storage.getGameLevelByLevel(user.level);
-          if (userGameLevel) {
-            const currentProgress = await storage.getUserLevelProgress(
-              userId,
-              userGameLevel.id,
-            );
-            console.log(
-              `Current level ${user.level} progress: ${currentProgress?.progress_days} / ${userGameLevel.days_required} days`,
-            );
-          }
-        }
-      }
-      
       console.log("Task updated successfully:", updatedTask);
       return res.json(updatedTask);
     } catch (error) {
@@ -1610,11 +1767,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userId = task.userId;
       const wasCompleted = task.status === 'completed';
       
-      // Удаляем задачу
-      const success = await storage.deleteTask(id);
+      // Удаляем задачу строго по id и userId
+      const deleteResult = await db
+        .delete(tasks)
+        .where(and(eq(tasks.id, id), eq(tasks.userId, userId)))
+        .returning({ id: tasks.id });
       
-      if (!success) {
-        console.log("Task deletion failed, id:", id);
+      if (deleteResult.length === 0) {
+        console.log("Task deletion failed or already deleted, id:", id);
         return res.status(500).json({ message: "Failed to delete task" });
       }
       
@@ -1937,6 +2097,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Удаление / отвязка реферала
+  apiRouter.delete("/referrals/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { pool } = await import("./db");
+      await pool.query("DELETE FROM referrals WHERE id = $1", [id]);
+      return res.json({ success: true, message: "Реферал успешно удален" });
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
   // Получение списка рефералов для компонента ReferralsList
   apiRouter.get("/referrals", async (req, res) => {
     try {
@@ -2224,6 +2396,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   apiRouter.get("/users/:telegramId/game-progress", async (req, res) => {
     try {
       const telegramId = req.params.telegramId;
+      await checkAndResetUserStreak(telegramId);
       const progress = await storage.getUserGameProgress(telegramId);
       return res.json(progress);
     } catch (error) {
@@ -2948,24 +3121,71 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Получение всех публичных открытых дуэлей
-  apiRouter.get("/duels/public", async (req, res) => {
-    try {
-      const publicDuels = await db
-        .select()
-        .from(duels)
-        .where(and(eq(duels.is_public, true), eq(duels.status, "open")))
-        .orderBy(desc(duels.created_at));
-      return res.json(publicDuels);
-    } catch (error) {
-      handleError(res, error);
-    }
-  });
 
-  // Получение всех активных дуэлей (не удаленных и не завершенных)
-  apiRouter.get("/duels/active", async (req, res) => {
+  // Универсальный хелпер для обогащения дуэлей participantsData и премиум-статусом
+  const enrichDuelsWithParticipants = async (duelList: any[]) => {
+    if (!Array.isArray(duelList) || duelList.length === 0) {
+      return [];
+    }
+
+    return Promise.all(
+      duelList.map(async (duel) => {
+        const allParticipants = new Set<string>();
+        if (duel.challenger_id) allParticipants.add(String(duel.challenger_id));
+        if (duel.opponent_id) allParticipants.add(String(duel.opponent_id));
+        if (Array.isArray(duel.participants)) {
+          duel.participants.forEach((p: any) => p && allParticipants.add(String(p)));
+        }
+        if (Array.isArray(duel.team_a)) {
+          duel.team_a.forEach((p: any) => p && allParticipants.add(String(p)));
+        }
+        if (Array.isArray(duel.team_b)) {
+          duel.team_b.forEach((p: any) => p && allParticipants.add(String(p)));
+        }
+
+        const participantList = Array.from(allParticipants);
+        let participantsData: any[] = [];
+        if (participantList.length > 0) {
+          try {
+            participantsData = await db
+              .select({
+                telegram_id: users.telegram_id,
+                username: users.username,
+                nickname: users.nickname,
+                avatar_url: users.avatar_url,
+                emoji: users.emoji,
+                allLevelsUnlocked: users.allLevelsUnlocked,
+              })
+              .from(users)
+              .where(inArray(users.telegram_id, participantList));
+          } catch (e) {
+            console.error("Error fetching participantsData:", e);
+          }
+        }
+
+        const participant_premium: Record<string, boolean> = {};
+        (participantsData || []).forEach((u) => {
+          participant_premium[u.telegram_id] = !!u.allLevelsUnlocked;
+        });
+
+        return {
+          ...duel,
+          participants: Array.isArray(duel.participants) ? duel.participants : [],
+          team_a: Array.isArray(duel.team_a) ? duel.team_a : [],
+          team_b: Array.isArray(duel.team_b) ? duel.team_b : [],
+          participant_progress: duel.participant_progress || {},
+          participant_last_activity: duel.participant_last_activity || {},
+          participantsData: Array.isArray(participantsData) ? participantsData : [],
+          participant_premium,
+          participantPremium: participant_premium,
+        };
+      })
+    );
+  };
+
+  // Получение всех дуэлей (по умолчанию активных)
+  apiRouter.get("/duels", async (req, res) => {
     try {
-      // Получаем все активные дуэли
       const activeDuels = await db
         .select()
         .from(duels)
@@ -2976,134 +3196,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
           ),
         )
         .orderBy(desc(duels.created_at));
-
-      // Для каждой дуэли получаем премиум-статус участников
-      const enrichedDuels = await Promise.all(
-        activeDuels.map(async (duel) => {
-          // Собираем всех участников дуэли
-          const allParticipants = new Set<string>();
-
-          // Добавляем создателя дуэли
-          if (duel.challenger_id) {
-            allParticipants.add(duel.challenger_id);
-          }
-
-          // Добавляем оппонента (для индивидуальных дуэлей)
-          if (duel.opponent_id) {
-            allParticipants.add(duel.opponent_id);
-          }
-
-          // Добавляем всех участников команд и из списка participants
-          if (duel.participants) {
-            duel.participants.forEach((participantId: string) => {
-              allParticipants.add(participantId);
-            });
-          }
-
-          if (duel.team_a) {
-            duel.team_a.forEach((participantId: string) => {
-              allParticipants.add(participantId);
-            });
-          }
-
-          if (duel.team_b) {
-            duel.team_b.forEach((participantId: string) => {
-              allParticipants.add(participantId);
-            });
-          }
-
-          // Получаем данные о премиум-статусе всех участников
-          const participantList = Array.from(allParticipants);
-          const participantsData = await db
-            .select({
-              telegram_id: users.telegram_id,
-              allLevelsUnlocked: users.allLevelsUnlocked,
-            })
-            .from(users)
-            .where(inArray(users.telegram_id, participantList));
-
-          // Создаем объект с премиум-статусами
-          const participant_premium: Record<string, boolean> = {};
-          participantsData.forEach((user) => {
-            participant_premium[user.telegram_id] = !!user.allLevelsUnlocked;
-          });
-
-          // Добавляем информацию к данным дуэли
-          return {
-            ...duel,
-            participant_premium,
-          };
-        }),
-      );
-
-      return res.json(enrichedDuels);
+      const enriched = await enrichDuelsWithParticipants(activeDuels);
+      return res.json(enriched);
     } catch (error) {
-      console.error("Error loading active duels with premium status:", error);
+      console.error("Error loading /duels:", error);
       handleError(res, error);
     }
   });
 
-  // Получение активных дуэлей пользователя (в которых он участвует)
-  apiRouter.get("/users/:telegramId/duels/active", async (req, res) => {
-    try {
-      console.log(
-        "Запрос активных дуэлей для пользователя:",
-        req.params.telegramId,
-      );
-      const telegramId = req.params.telegramId;
-
-      // Получаем все активные дуэли, в которых пользователь участвует любым способом:
-      // - как создатель (challenger_id)
-      // - как соперник (opponent_id)
-      // - как участник массива participants
-      // - как участник команды team_a
-      // - как участник команды team_b
-      const activeDuels = await db
-        .select()
-        .from(duels)
-        .where(
-          and(
-            or(
-              eq(duels.challenger_id, telegramId),
-              eq(duels.opponent_id, telegramId),
-              inArray(
-                sql`array(select jsonb_array_elements_text(${duels.participants}::jsonb))`,
-                [telegramId],
-              ),
-              inArray(
-                sql`array(select jsonb_array_elements_text(${duels.team_a}::jsonb))`,
-                [telegramId],
-              ),
-              inArray(
-                sql`array(select jsonb_array_elements_text(${duels.team_b}::jsonb))`,
-                [telegramId],
-              ),
-            ),
-            inArray(duels.status, [
-              "open",
-              "pending",
-              "accepted",
-              "in_progress",
-            ]),
-            not(eq(duels.status, "deleted")),
-          ),
-        )
-        .orderBy(desc(duels.created_at));
-
-      console.log(
-        `Найдено ${activeDuels.length} активных дуэлей для пользователя ${telegramId}`,
-      );
-      return res.json(activeDuels);
-    } catch (error) {
-      console.error("Ошибка при получении активных дуэлей:", error);
-      handleError(res, error);
-    }
-  });
-
-  // Получение всех публичных дуэлей
+  // Получение всех публичных открытых дуэлей
   apiRouter.get("/duels/public", async (req, res) => {
     try {
-      // Получаем все публичные дуэли
       const publicDuels = await db
         .select()
         .from(duels)
@@ -3115,74 +3218,60 @@ export async function registerRoutes(app: Express): Promise<Server> {
           ),
         )
         .orderBy(desc(duels.created_at));
-
-      // Для каждой дуэли получаем премиум-статус участников
-      const enrichedDuels = await Promise.all(
-        publicDuels.map(async (duel) => {
-          // Собираем всех участников дуэли
-          const allParticipants = new Set<string>();
-
-          // Добавляем создателя дуэли
-          if (duel.challenger_id) {
-            allParticipants.add(duel.challenger_id);
-          }
-
-          // Добавляем оппонента (для индивидуальных дуэлей)
-          if (duel.opponent_id) {
-            allParticipants.add(duel.opponent_id);
-          }
-
-          // Добавляем всех участников команд и из списка participants
-          if (duel.participants) {
-            duel.participants.forEach((participantId: string) => {
-              allParticipants.add(participantId);
-            });
-          }
-
-          if (duel.team_a) {
-            duel.team_a.forEach((participantId: string) => {
-              allParticipants.add(participantId);
-            });
-          }
-
-          if (duel.team_b) {
-            duel.team_b.forEach((participantId: string) => {
-              allParticipants.add(participantId);
-            });
-          }
-
-          // Получаем данные о премиум-статусе всех участников
-          const participantList = Array.from(allParticipants);
-          const participantsData = await db
-            .select({
-              telegram_id: users.telegram_id,
-              allLevelsUnlocked: users.allLevelsUnlocked,
-            })
-            .from(users)
-            .where(inArray(users.telegram_id, participantList));
-
-          // Создаем объект с премиум-статусами
-          const participant_premium: Record<string, boolean> = {};
-          participantsData.forEach((user) => {
-            participant_premium[user.telegram_id] = !!user.allLevelsUnlocked;
-          });
-
-          // Добавляем информацию к данным дуэли
-          return {
-            ...duel,
-            participant_premium,
-          };
-        }),
-      );
-
-      return res.json(enrichedDuels);
+      const enriched = await enrichDuelsWithParticipants(publicDuels);
+      return res.json(enriched);
     } catch (error) {
-      console.error("Error loading public duels with premium status:", error);
       handleError(res, error);
     }
   });
 
-  // Получение дуэли по ID
+  // Получение всех активных дуэлей (не удаленных и не завершенных)
+  apiRouter.get("/duels/active", async (req, res) => {
+    try {
+      const activeDuels = await db
+        .select()
+        .from(duels)
+        .where(
+          and(
+            inArray(duels.status, ["open", "in_progress"]),
+            not(eq(duels.status, "deleted")),
+          ),
+        )
+        .orderBy(desc(duels.created_at));
+      const enriched = await enrichDuelsWithParticipants(activeDuels);
+      return res.json(enriched);
+    } catch (error) {
+      console.error("Error loading /duels/active:", error);
+      handleError(res, error);
+    }
+  });
+
+  // Получение активных дуэлей пользователя (в которых он участвует)
+  apiRouter.get("/users/:telegramId/duels/active", async (req, res) => {
+    try {
+      const telegramId = req.params.telegramId;
+      const activeDuels = await db
+        .select()
+        .from(duels)
+        .where(
+          and(
+            or(
+              eq(duels.challenger_id, telegramId),
+              inArray(
+                sql,
+                [telegramId],
+              ),
+            ),
+            inArray(duels.status, ["open", "in_progress"]),
+          ),
+        )
+        .orderBy(desc(duels.created_at));
+      const enriched = await enrichDuelsWithParticipants(activeDuels);
+      return res.json(enriched);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
 
   // Получение всех неудаленных дуэлей
   apiRouter.get("/duels/notdeleted", async (req, res) => {
@@ -3192,44 +3281,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         .from(duels)
         .where(not(eq(duels.status, "deleted")))
         .orderBy(desc(duels.created_at));
-
-      const enrichedDuels = await Promise.all(
-        activeDuels.map(async (duel) => {
-          const allParticipants = new Set<string>();
-          if (duel.challenger_id) allParticipants.add(duel.challenger_id);
-          if (duel.opponent_id) allParticipants.add(duel.opponent_id);
-          if (Array.isArray(duel.participants)) {
-            duel.participants.forEach((p: string) => allParticipants.add(p));
-          }
-          if (Array.isArray(duel.team_a)) {
-            duel.team_a.forEach((p: string) => allParticipants.add(p));
-          }
-          if (Array.isArray(duel.team_b)) {
-            duel.team_b.forEach((p: string) => allParticipants.add(p));
-          }
-
-          const participantPremium: Record<string, boolean> = {};
-          await Promise.all(
-            Array.from(allParticipants).map(async (userId) => {
-              const user = await storage.getUserByTelegramId(userId);
-              participantPremium[userId] = !!user?.is_great;
-            })
-          );
-
-          return {
-            ...duel,
-            participantPremium,
-          };
-        })
-      );
-
-      return res.json(enrichedDuels);
+      const enriched = await enrichDuelsWithParticipants(activeDuels);
+      return res.json(enriched);
     } catch (error) {
       console.error("Error loading notdeleted duels:", error);
       handleError(res, error);
     }
   });
-
 
   // Получение завершенных дуэлей
   apiRouter.get("/duels/completed", async (req, res) => {
@@ -3239,14 +3297,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         .from(duels)
         .where(eq(duels.status, "completed"))
         .orderBy(desc(duels.created_at));
-
-      return res.json(completedDuels);
+      const enriched = await enrichDuelsWithParticipants(completedDuels);
+      return res.json(enriched);
     } catch (error) {
       console.error("Error loading completed duels:", error);
       handleError(res, error);
     }
   });
 
+  // Получение дуэли по ID
   apiRouter.get("/duels/:id", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
@@ -3256,32 +3315,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Дуэль не найдена" });
       }
 
-      // Добавляем информацию о премиум-статусе участников
-      const participantPremium: Record<string, boolean> = {};
-
-      // Получаем уникальный список всех участников
-      const allParticipants = new Set([
-        ...(duel.participants || []),
-        ...(duel.team_a || []),
-        ...(duel.team_b || []),
-      ]);
-
-      // Получаем информацию о премиум-статусе для каждого участника
-      for (const participantId of allParticipants) {
-        const user = await storage.getUserByTelegramId(participantId);
-        if (user) {
-          // В нашей системе премиум-статус определяется по значению allLevelsUnlocked
-          participantPremium[participantId] = !!user.allLevelsUnlocked;
-        }
-      }
-
-      // Добавляем информацию о премиум-статусе к объекту дуэли
-      const duelWithPremium = {
-        ...duel,
-        participant_premium: participantPremium,
-      };
-
-      return res.json(duelWithPremium);
+      const [enriched] = await enrichDuelsWithParticipants([duel]);
+      return res.json(enriched);
     } catch (error) {
       handleError(res, error);
     }
@@ -3638,10 +3673,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Дуэль не найдена" });
       }
 
-      // Проверяем, является ли пользователь создателем дуэли
-      if (duel.challenger_id !== userId) {
+      // Проверяем, является ли пользователь создателем дуэли или администратором
+      const admin = await storage.getAdminByTelegramId(userId);
+      const isUserAdmin = Boolean(admin) || userId === "123456789" || userId === "1961549934";
+
+      if (duel.challenger_id !== userId && !isUserAdmin) {
         return res.status(403).json({
-          message: "Вы можете удалять только созданные вами дуэли",
+          message: "Вы можете удалять только созданные вами дуэли (либо требуется статус администратора)",
         });
       }
 
@@ -3691,7 +3729,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const telegramId = req.params.telegramId;
       const completedDuels = await storage.getCompletedDuels(telegramId);
-      return res.json(completedDuels);
+      const enriched = await enrichDuelsWithParticipants(completedDuels || []);
+      return res.json(enriched);
     } catch (error) {
       handleError(res, error);
     }
@@ -4966,6 +5005,359 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // ==================== МАРШРУТЫ ОПЛАТЫ И ROBOKASSA ====================
+
+  // Создание платежа для покупки полной версии игры (10 000 руб.)
+  const handleCreateFullGamePayment = async (req: Request, res: Response) => {
+    try {
+      const { userId, metadata = {}, order_id } = req.body;
+
+      if (!userId) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Требуется указать ID пользователя" });
+      }
+
+      // Проверяем, не приобрел ли пользователь уже полную версию
+      const hasFullGame = await storage.hasUserPurchasedFullGame(String(userId));
+      if (hasFullGame) {
+        return res
+          .status(409)
+          .json({ success: false, message: "Вы уже приобрели полную версию игры" });
+      }
+
+      // Подготавливаем метаданные с учетом переданных пользователем
+      const paymentMetadata: Record<string, string> = {
+        ...(typeof metadata === "object" && metadata !== null ? metadata : {}),
+        userId: String(userId),
+        type: "full_game",
+      };
+
+      if (order_id) {
+        paymentMetadata.order_id = String(order_id);
+      }
+
+      // Создаем платеж в Robokassa для покупки полной версии игры
+      const paymentData = await robokassa.createPayment({
+        amount: 10000,
+        currency: "RUB",
+        description: "Покупка полной версии игры",
+        metadata: paymentMetadata,
+        return_url: `${req.protocol}://${req.get("host")}/result`,
+      });
+
+      console.log("Created Robokassa payment for full game:", paymentData);
+
+      if (!paymentData || !paymentData.success) {
+        return res.status(500).json({
+          success: false,
+          message: paymentData?.message || "Ошибка создания платежа в платежной системе",
+        });
+      }
+
+      const confUrl = paymentData.confirmation?.confirmation_url || "";
+      const invId = paymentData.paymentDetails?.invId || "";
+
+      return res.json({
+        success: true,
+        paymentId: invId,
+        confirmationUrl: confUrl,
+        confirmation_url: confUrl,
+      });
+    } catch (error) {
+      console.error("Error creating Robokassa payment for full game:", error);
+      return res.status(500).json({
+        success: false,
+        message: error instanceof Error ? error.message : "Ошибка создания платежа",
+      });
+    }
+  };
+
+  apiRouter.post("/create-fullgame-payment", handleCreateFullGamePayment);
+  apiRouter.post("/payments/create-fullgame-payment", handleCreateFullGamePayment);
+  app.post("/api/create-fullgame-payment", handleCreateFullGamePayment);
+  app.post("/api/payments/create-fullgame-payment", handleCreateFullGamePayment);
+
+  // Создание платежа для пополнения баланса
+  const handleCreatePayment = async (req: Request, res: Response) => {
+    try {
+      const { amount, userId, description, metadata = {} } = req.body;
+
+      if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Требуется указать корректную сумму платежа" });
+      }
+
+      if (!userId) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Требуется указать ID пользователя" });
+      }
+
+      const paymentMetadata: Record<string, string> = {
+        ...(typeof metadata === "object" && metadata !== null ? metadata : {}),
+        userId: String(userId),
+        type: "deposit",
+      };
+
+      if (req.body.order_id) {
+        paymentMetadata.order_id = String(req.body.order_id);
+      }
+
+      const paymentData = await robokassa.createPayment({
+        amount: Number(amount),
+        description: description || `Пополнение кошелька на сумму ${amount} руб.`,
+        metadata: paymentMetadata,
+        return_url: `${req.protocol}://${req.get("host")}`,
+      });
+
+      if (!paymentData || !paymentData.success) {
+        return res.status(500).json({
+          success: false,
+          message: paymentData?.message || "Ошибка создания платежа",
+        });
+      }
+
+      const confUrl = paymentData.confirmation?.confirmation_url || "";
+      const invId = paymentData.paymentDetails?.invId || "";
+
+      return res.json({
+        success: true,
+        paymentId: invId,
+        confirmationUrl: confUrl,
+        confirmation_url: confUrl,
+      });
+    } catch (error) {
+      console.error("Error creating payment:", error);
+      return res.status(500).json({
+        success: false,
+        message: error instanceof Error ? error.message : "Ошибка создания платежа",
+      });
+    }
+  };
+
+  apiRouter.post("/create-payment", handleCreatePayment);
+  apiRouter.post("/payments/create-payment", handleCreatePayment);
+  app.post("/api/create-payment", handleCreatePayment);
+  app.post("/api/payments/create-payment", handleCreatePayment);
+
+  // Обработка Result URL от Robokassa
+  const handlePaymentResult = async (req: Request, res: Response) => {
+    try {
+      const { OutSum, InvId, SignatureValue, ...otherParams } = req.body;
+      console.log("Получен результат от Robokassa:", req.body);
+
+      if (!robokassa.verifyNotificationSignature(req.body)) {
+        console.error("Invalid signature in Robokassa result");
+        return res.status(400).send("bad signature");
+      }
+
+      const metadata = robokassa.convertShpParamsToMetadata(otherParams);
+      const { userId, type } = metadata;
+
+      if (!userId || !type) {
+        console.error("Missing userId or type in payment metadata");
+        return res.status(400).send("missing metadata");
+      }
+
+      if (type === "full_game") {
+        const user = await storage.getUserByTelegramId(userId);
+        if (!user) {
+          console.error(`User ${userId} not found for full game purchase`);
+          return res.status(404).send("user not found");
+        }
+
+        await storage.updateUser(userId, {
+          allLevelsUnlocked: true,
+          coins: (user.coins || 0) + 1000,
+        });
+
+        await storage.addFullGamePurchase({
+          userId: userId,
+          amount: Math.round(parseFloat(OutSum) || 10000),
+          transaction_id: String(InvId),
+          purchased_at: new Date(),
+        });
+
+        await storage.createActivity({
+          userId: userId,
+          type: "full_game_purchase",
+          description: "Покупка полной версии игры",
+          pointsEarned: 100,
+          coinsEarned: 1000,
+        });
+      } else if (type === "deposit") {
+        const user = await storage.getUserByTelegramId(userId);
+        if (user) {
+          await storage.updateUser(userId, {
+            rubles: (user.rubles || 0) + parseFloat(OutSum),
+          });
+          await storage.createActivity({
+            userId: userId,
+            type: "deposit",
+            description: `Пополнение баланса на ${OutSum} руб.`,
+            pointsEarned: 0,
+            coinsEarned: 0,
+          });
+        }
+      }
+
+      return res.send("OK" + InvId);
+    } catch (error) {
+      console.error("Error processing Robokassa result:", error);
+      return res.status(500).send("error");
+    }
+  };
+
+  apiRouter.post("/payments/result", handlePaymentResult);
+  app.post("/api/payments/result", handlePaymentResult);
+  app.post("/payments/result", handlePaymentResult);
+
+  // Редиректы после платежа
+  const handlePaymentSuccess = async (_req: Request, res: Response) => {
+    return res.redirect("/?payment=success");
+  };
+  apiRouter.get("/payments/success", handlePaymentSuccess);
+  app.get("/api/payments/success", handlePaymentSuccess);
+  app.get("/payments/success", handlePaymentSuccess);
+
+  const handlePaymentFail = async (_req: Request, res: Response) => {
+    return res.redirect("/?payment=fail");
+  };
+  apiRouter.get("/payments/fail", handlePaymentFail);
+  app.get("/api/payments/fail", handlePaymentFail);
+  app.get("/payments/fail", handlePaymentFail);
+
+  // =====================================================================
+  // Запрос реквизитов / ручной оплаты
+  const handleManualPaymentRequest = async (req: Request, res: Response) => {
+    try {
+      const { userId, amount = 10000, tariff = "full_game" } = req.body;
+      if (!userId) {
+        return res.status(400).json({ success: false, message: "userId is required" });
+      }
+
+      const user = await storage.getUserByTelegramId(String(userId));
+      const username = user?.username ? `@${user.username}` : (user?.nickname || `ID: ${userId}`);
+
+      // 1. Создаем запись в manual_payments
+      let paymentId: number | null = null;
+      try {
+        const insertRes: any = await db.execute(sql`
+          INSERT INTO manual_payments (user_id, amount, type, status, tariff)
+          VALUES (${String(userId)}, ${Number(amount)}, 'full_game', 'pending', ${String(tariff)})
+          RETURNING id;
+        `);
+        paymentId = insertRes?.rows?.[0]?.id || insertRes?.[0]?.id;
+      } catch (dbErr) {
+        console.error("Ошибка сохранения в manual_payments:", dbErr);
+      }
+
+      // 2. Оповещаем администраторов в Telegram
+      const adminChatId = process.env.ADMIN_CHAT_ID || "7058187955";
+      const adminMsg = `💳 <b>Запрос реквизитов на оплату полной версии игры!</b>\n\n` +
+        `👤 Пользователь: ${username} (<code>${userId}</code>)\n` +
+        `💰 Сумма: ${amount} ₽\n` +
+        `🔖 Заявка #${paymentId || 'новая'}\n\n` +
+        `Для подтверждения оплаты в боте: <code>/approve_${paymentId || userId}</code>`;
+
+      try {
+        await adminNotificationService.sendNotification([adminChatId, "383243478"], adminMsg);
+      } catch (notifErr) {
+        console.error("Ошибка уведомления админа:", notifErr);
+      }
+
+      const adminUsername = process.env.ADMIN_TELEGRAM_USERNAME || "Olegkabakov";
+
+      return res.json({
+        success: true,
+        paymentId,
+        adminUsername,
+        message: "Заявка на оплату зарегистрирована"
+      });
+    } catch (error) {
+      console.error("Error in manual-request:", error);
+      return res.status(500).json({
+        success: false,
+        message: error instanceof Error ? error.message : "Internal error"
+      });
+    }
+  };
+
+  apiRouter.post("/payments/manual-request", handleManualPaymentRequest);
+  app.post("/api/payments/manual-request", handleManualPaymentRequest);
+
+  // Конфигурация для фронтенда (юзернейм администратора для связи)
+  const handleGetConfig = (_req: Request, res: Response) => {
+    return res.json({
+      adminUsername: process.env.ADMIN_TELEGRAM_USERNAME || "Olegkabakov",
+      botUsername: "bogdistsipliny_bot"
+    });
+  };
+  apiRouter.get("/config", handleGetConfig);
+  app.get("/api/config", handleGetConfig);
+
+  // Дублирующий эндпоинт ручной выдачи полного доступа на apiRouter
+  apiRouter.post("/admin/users/:userId/grant-full-access", async (req: Request, res: Response) => {
+    try {
+      const userId = String(req.params.userId).trim();
+      const [user] = await db.select().from(users).where(eq(users.telegram_id, userId)).limit(1);
+      if (!user) {
+        return res.status(404).json({ success: false, message: "Пользователь не найден" });
+      }
+
+      const newLevel = user.level <= 1 ? 2 : user.level;
+
+      await db.execute(sql`
+        UPDATE users 
+        SET "allLevelsUnlocked" = true,
+            "hasFullAccess" = true,
+            "isFullGamePaid" = true,
+            is_vip = true,
+            first_level_demo_days = 999,
+            level = ${newLevel}
+        WHERE telegram_id = ${userId};
+      `);
+
+      try {
+        const txId = `manual_admin_${Date.now()}`;
+        const startDate = new Date();
+        const expDate = new Date();
+        expDate.setFullYear(expDate.getFullYear() + 10);
+        await db.execute(sql`
+          INSERT INTO full_game_purchases ("userId", amount, transaction_id, purchased_at, start_at, end_at)
+          VALUES (${userId}, 10000, ${txId}, ${startDate}, ${startDate}, ${expDate});
+        `);
+      } catch (e) {}
+
+      try {
+        await db.execute(sql`
+          UPDATE manual_payments 
+          SET status = 'completed' 
+          WHERE user_id = ${userId} AND status = 'pending';
+        `);
+      } catch (e) {}
+
+      try {
+        await notificationService.sendNotification(
+          userId,
+          "🎉 <b>Поздравляем! Оплата подтверждена.</b>\n\nАдминистратор активировал вам полную версию игры! Все уровни разблокированы. Приятной игры в «Бог Дисциплины»!"
+        );
+      } catch (e) {}
+
+      return res.json({
+        success: true,
+        message: `Полный доступ успешно выдан пользователю ${user.nickname || user.username || userId}`,
+        user: { userId, allLevelsUnlocked: true, level: newLevel }
+      });
+    } catch (e) {
+      return res.status(500).json({ success: false, message: (e as any)?.message });
+    }
+  });
+
+  // =====================================================================
+
   // Register the API router with prefix
   // Mount admin routes
   app.use("/api/admin", adminRouter);
@@ -5156,6 +5548,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       handleError(res, error);
     }
+  });
+
+  
+  app.get("/start", (req, res) => {
+    res.sendFile("/app/dist/public/landing.html");
   });
 
   return httpServer;

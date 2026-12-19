@@ -59,7 +59,7 @@ export default function LevelCompletionModal({
         
         // После обновления данных перенаправляем на страницу /game-map
         if (window.location.pathname === '/') {
-          onClose();
+          window.location.href = '/game-map';
         } else {
           onClose();
         }

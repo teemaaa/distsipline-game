@@ -70,8 +70,8 @@ export default function DuelsPage() {
             Вступите в дуэль из списка дуэлей других игроков, или создайте собственную
           </p>
         </div>
-          {user.level > 0 ? (
-              <div className="mt-4 md:mt-0 flex flex-wrap gap-2 items-center">
+          {user.level > 0 ? (<>
+              <div className="mt-4 md:mt-0 flex flex-wrap gap-2">
                   <Button onClick={() => setIsDuelsModalOpen(true)}>
                       <Swords className="mr-2 h-4 w-4"/>
                       Список дуэлей
@@ -80,11 +80,11 @@ export default function DuelsPage() {
                       <Medal className="mr-2 h-4 w-4"/>
                       Рейтинги
                   </Button>
-                  <Button onClick={() => setIsAddDuelModalOpen(true)}>
-                      <Plus className="mr-2 h-4 w-4"/>
-                      Создать дуэль
-                  </Button>
               </div>
+              <Button className="mt-0 w-auto px-5" onClick={() => setIsAddDuelModalOpen(true)}>
+                  <Plus className="mr-2 h-4 w-4"/>
+                  Создать дуэль
+              </Button></>
               ) : <Alert className="mt-3" variant="destructive">
               Дуэли станут вам доступны после покупки полной версии игры
           </Alert>

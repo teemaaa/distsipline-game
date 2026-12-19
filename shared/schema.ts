@@ -23,7 +23,9 @@ export const users = pgTable("users", {
   notification_time: integer("notification_time").default(30), // Время уведомления о задаче в минутах (по умолчанию 30)
   current_wallpaper_id: integer("current_wallpaper_id"), // ID текущих обоев пользователя
   custom_wallpaper_enabled: boolean("custom_wallpaper_enabled").notNull().default(false), // Разрешено ли пользователю устанавливать собственные обои
-  allLevelsUnlocked: boolean("allLevelsUnlocked").notNull().default(false), // Флаг для разблокировки всех уровнейоса уровня
+  allLevelsUnlocked: boolean("allLevelsUnlocked").notNull().default(false),
+  hasFullAccess: boolean("hasFullAccess").default(false),
+  isFullGamePaid: boolean("isFullGamePaid").default(false), // Флаг для разблокировки всех уровнейоса уровня
   is_great: boolean("is_great").notNull().default(false), // Флаг "Великий" для пользователей, купивших все эмодзи и значки
   custom_wallpaper_url: text("custom_wallpaper_url"), // URL пользовательских обоев, если они установлены
   avatar_url: text("avatar_url"), // URL-адрес фото профиля пользователя
@@ -31,7 +33,9 @@ export const users = pgTable("users", {
   first_level_demo_days: integer("first_level_demo_days").default(0), // Оставшиеся дни пробного доступа к 1 уровню
   is_vip: boolean().notNull().default(false),
   visited: boolean().notNull().default(false),
-  timezone_offset: integer("timezone_offset").notNull().default(-180)
+  timezone_offset: integer("timezone_offset").notNull().default(-180),
+  pending_streak_rescue: boolean("pending_streak_rescue").notNull().default(false),
+  shield_used_in_level: boolean("shield_used_in_level").notNull().default(false)
 });
 
 export const admins = pgTable("admins", {
@@ -263,6 +267,7 @@ export const game_levels = pgTable("game_levels", {
   is_active: boolean("is_active").notNull().default(true),
   created_at: timestamp("created_at").notNull().defaultNow(),
 });
+export const gameLevels = game_levels;
 
 // Таблица для прогресса пользователей по уровням
 export const user_game_progress = pgTable("user_game_progress", {
@@ -276,6 +281,8 @@ export const user_game_progress = pgTable("user_game_progress", {
   levelStartDate: timestamp("levelStartDate"),
   created_at: timestamp("created_at").notNull().defaultNow(),
   saved_day: timestamp("saved_day"),
+  shield_used_in_level: boolean("shield_used_in_level").notNull().default(false),
+  pending_streak_rescue: boolean("pending_streak_rescue").notNull().default(false)
 });
 
 // Реляции для игровых уровней и прогресса

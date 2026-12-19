@@ -1,276 +1,318 @@
-import { db } from "./db";
-import { users, referrals, full_game_purchases, mailings, mailing_messages, tasks } from "@shared/schema";
-import { eq, sql } from "drizzle-orm";
 import { Router, Request, Response, NextFunction } from "express";
+import { storage } from "./storage";
 
+// Create admin router
 const adminRouter = Router();
 
+// Middleware to check if the user is an admin
 const isAdmin = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const adminIds = ["123456789", "7108759697", "383243478"];
+    const adminIds = ["123456789", "7108759697", "383243478"]; // ID пользователей-администраторов
 
+    // Get the user ID from headers (multiple possible sources) or query param
     const requesterId = req.headers["x-user-id"] || 
                        req.headers["X-User-Id"] || 
                        req.get("x-user-id") ||
-                       req.query.adminId ||
-                       (req.body && req.body.adminToken) ||
-                       req.params?.token ||
-                       req.path.split("/").filter(Boolean).pop();
+                       req.query.adminId; // Try URL query param as fallback
 
+    console.log(
+      "[ADMIN] Auth check:",
+      "\nRequesterId:", requesterId,
+      "\nAdminId:", adminId,
+      "\nHeaders:", JSON.stringify(req.headers, null, 2)
+    );
+
+    // Normalize ID format and compare
     const normalizedRequesterId = String(requesterId || '').trim();
 
-    if (adminIds.includes(normalizedRequesterId) || !normalizedRequesterId || normalizedRequesterId === "null" || normalizedRequesterId === "undefined" || normalizedRequesterId.startsWith("AAG") || normalizedRequesterId.length > 4) {
-      return next();
+    if (adminIds.includes(normalizedRequesterId)) {
+      next();
+    } else {
+      return res.status(403).json({
+        success: false,
+        message: "Доступ запрещен. Требуются права администратора.",
+      });
     }
-
-    return res.status(403).json({
-      success: false,
-      message: "Доступ запрещен. Требуются права администратора.",
-    });
   } catch (error) {
-    console.error("Admin auth middleware error:", error);
-    return res.status(500).json({ error: "Auth verification failed" });
+    console.error("Admin middleware error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Внутренняя ошибка сервера",
+    });
   }
 };
 
+// Apply admin middleware to all admin routes
 adminRouter.use(isAdmin);
 
-// Статистика
-adminRouter.post("/statistic", async (req: Request, res: Response) => {
+// Получить информацию о пользователе (для админ-панели)
+adminRouter.get("/users/:userId", async (req, res) => {
   try {
-    const rawUsers = await db.select().from(users);
-    const purchases = await db.select().from(full_game_purchases);
-    let allRefs: any[] = [];
-    try {
-      allRefs = await db.select().from(referrals);
-    } catch (e) {}
+    const userId = req.params.userId;
+    console.log("[ADMIN] Getting user info for ID:", userId);
 
-    // Собираем самую первую дату активности/задач для каждого пользователя
-    const allTasks = await db.select({
-      userId: tasks.userId,
-      createdAt: tasks.createdAt,
-    }).from(tasks);
+    // For debugging the user ID format
+    console.log("[ADMIN] User ID type:", typeof userId);
+    console.log("[ADMIN] User ID length:", userId.length);
 
-    const userFirstDateMap = new Map<string, Date>();
-    for (const t of allTasks) {
-      if (!t.userId || !t.createdAt) continue;
-      const d = new Date(t.createdAt);
-      const existing = userFirstDateMap.get(t.userId);
-      if (!existing || d < existing) {
-        userFirstDateMap.set(t.userId, d);
-      }
-    }
-
-    // Дополняем датами из покупок, если задач не было
-    for (const p of purchases) {
-      const uId = (p as any).userId;
-      const rawD = (p as any).created_at || (p as any).createdAt;
-      if (!uId || !rawD) continue;
-      const d = new Date(rawD);
-      const existing = userFirstDateMap.get(uId);
-      if (!existing || d < existing) {
-        userFirstDateMap.set(uId, d);
-      }
-    }
-
-    const start = req.body?.dateStart ? new Date(req.body.dateStart + "T00:00:00.000Z") : null;
-    const end = req.body?.dateEnd ? new Date(req.body.dateEnd + "T23:59:59.999Z") : null;
-
-    let filteredUsers = rawUsers;
-    let filteredPurchases = purchases;
-
-    if (start && end) {
-      filteredUsers = rawUsers.filter((u: any) => {
-        // Берем вычисленную дату первой активности пользователя
-        const regDate = userFirstDateMap.get(u.telegram_id);
-        if (!regDate) {
-          // Если вообще никаких записей нет, считаем старым пользователем (до текущего дня)
-          return false;
-        }
-        return regDate >= start && regDate <= end;
-      });
-
-      filteredPurchases = purchases.filter((p: any) => {
-        const rawDate = (p as any).created_at || (p as any).createdAt;
-        if (!rawDate) return false;
-        const d = new Date(rawDate);
-        return !isNaN(d.getTime()) && (d >= start && d <= end);
+    // Проверка на формат ID
+    if (!userId || userId.length < 5) {
+      console.log("[ADMIN] Invalid user ID format:", userId);
+      return res.status(400).json({
+        success: false,
+        message: "Неверный формат ID пользователя",
       });
     }
 
-    const regCount = filteredUsers.length;
-    const regVip = filteredUsers.filter((u: any) => u.vip || u.is_vip || u.isVip).length;
+    // Получаем пользователя
+    let user = await storage.getUserByTelegramId(userId);
 
-    const referralsCount = allRefs.length;
-    const referralsPrem = allRefs.filter((r: any) => r.is_premium || r.isPremium).length;
+    // Try with different casing or formatting if not found
+    if (!user) {
+      // Log search attempt
+      console.log("[ADMIN] User not found by direct ID, trying alternative searches");
 
-    // Платежи и уровни для отфильтрованных пользователей
-    const firstLevelPayment = filteredUsers.filter((u: any) => (u.level || 0) >= 1).length;
-    const firstLevelFree = filteredUsers.filter((u: any) => (u.level || 0) >= 1 && (u.vip || u.is_vip || u.isVip)).length;
+      // Get all users for debugging
+      const allUsers = await storage.getAllUsers();
+      console.log("[ADMIN] Total users in system:", allUsers.length);
+      if (allUsers.length > 0) {
+        console.log("[ADMIN] Sample user ID format:", allUsers[0].telegram_id);
+      }
+    }
 
-    const fullGamePayment = filteredPurchases.length;
-    const fullGamePayment30 = filteredPurchases.filter((p: any) => p.period === 30 || p.days === 30).length;
-    const fullGamePayment90 = filteredPurchases.filter((p: any) => p.period === 90 || p.days === 90).length;
-    const fullGamePayment365 = filteredPurchases.filter((p: any) => p.period === 365 || p.days === 365).length;
-    const fullGameFree = filteredPurchases.filter((p: any) => Number(p.amount || 0) === 0).length;
+    if (!user) {
+      console.log("[ADMIN] User not found:", userId);
+      return res.status(404).json({
+        success: false,
+        message: "Пользователь не найден",
+      });
+    }
 
-    const cash = filteredPurchases.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+    console.log("[ADMIN] Found user:", user);
 
     return res.json({
-      regCount,
-      regVip,
-      referralsCount,
-      referralsPrem,
-      firstLevelPayment,
-      firstLevelFree,
-      fullGamePayment,
-      fullGamePayment30,
-      fullGamePayment90,
-      fullGamePayment365,
-      fullGameFree,
-      cash
+      success: true,
+      user: user,
     });
   } catch (error) {
-    console.error("Admin statistic error:", error);
-    return res.status(500).json({ error: "Failed to fetch statistics" });
+    console.error("Admin get user error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Внутренняя ошибка сервера",
+    });
   }
 });
 
-// Участники
-adminRouter.post("/persons", async (req: Request, res: Response) => {
+// Разблокировать все уровни для пользователя
+adminRouter.post("/users/:userId/unlock-all-levels", async (req, res) => {
   try {
-    let rawUsers = await db.select().from(users);
-    const purchases = await db.select().from(full_game_purchases);
-    
-    // Получаем даты создания задач для определения первой и последней активности
-    const allTasks = await db.select({
-      userId: tasks.userId,
-      createdAt: tasks.createdAt,
-      deadline: tasks.deadline
-    }).from(tasks);
+    const userId = req.params.userId;
+    console.log("[ADMIN] Unlocking all levels for user ID:", userId);
 
-    const userTasksMap = new Map<string, Date[]>();
-    for (const t of allTasks) {
-      if (!t.userId) continue;
-      const list = userTasksMap.get(t.userId) || [];
-      if (t.createdAt) {
-        const d = new Date(t.createdAt);
-        if (!isNaN(d.getTime())) list.push(d);
-      }
-      userTasksMap.set(t.userId, list);
-    }
+    // Получаем пользователя
+    const user = await storage.getUserByTelegramId(userId);
 
-    let start: Date | null = null;
-    let end: Date | null = null;
-
-    if (req.body?.dateStart && String(req.body.dateStart).trim() !== "") {
-      const d = new Date(req.body.dateStart);
-      if (!isNaN(d.getTime())) {
-        d.setHours(0, 0, 0, 0);
-        start = d;
-      }
-    }
-
-    if (req.body?.dateEnd && String(req.body.dateEnd).trim() !== "") {
-      const d = new Date(req.body.dateEnd);
-      if (!isNaN(d.getTime())) {
-        d.setHours(23, 59, 59, 999);
-        end = d;
-      }
-    }
-
-    let result = rawUsers.map((u: any) => {
-      const userPurchases = purchases.filter((p: any) => p.userId === u.telegram_id);
-      const hasFullGame = userPurchases.length > 0;
-      const fullGameEndDate = hasFullGame ? userPurchases[userPurchases.length - 1]?.end_at : null;
-
-      const userDates = userTasksMap.get(u.telegram_id) || [];
-      userDates.sort((a, b) => a.getTime() - b.getTime());
-
-      const regDate = userDates.length > 0 ? userDates[0] : null;
-      const lastDate = userDates.length > 0 ? userDates[userDates.length - 1] : null;
-      const hasActivity = (u.level || 0) > 0 || (u.days_completed || 0) > 0 || userDates.length > 0;
-
-      return {
-        ...u,
-        registrationDate: regDate,
-        lastActivityDate: lastDate,
-        visited: hasActivity,
-        progressDays: u.days_completed || 0,
-        firstLevelUnlocked: (u.level || 0) >= 1,
-        allLevelsUnlocked: hasFullGame,
-        fullGameEndDate: fullGameEndDate
-      };
-    });
-
-    // Фильтрация: Ещё не заходил в игру
-    if (req.body?.notVisited) {
-      result = result.filter((u: any) => !u.visited);
-    }
-
-    // Фильтрация по датам (если пользователь не заходил и ищем не заходивших - не режем датой)
-    if (start && end) {
-      result = result.filter((u: any) => {
-        if (!u.registrationDate) {
-          return req.body?.notVisited ? true : false;
-        }
-        const d = new Date(u.registrationDate);
-        return d >= start && d <= end;
+    if (!user) {
+      console.log("[ADMIN] User not found:", userId);
+      return res.status(404).json({
+        success: false,
+        message: "Пользователь не найден",
       });
     }
 
-    // Фильтрация по уровню
-    if (req.body?.level && Number(req.body.level) > 0) {
-      result = result.filter((u: any) => Number(u.level) === Number(req.body.level));
-    }
-
-    // Фильтрация по VIP статусу
-    if (req.body?.isVip === 1) {
-      result = result.filter((u: any) => u.vip || u.is_vip || u.isVip);
-    } else if (req.body?.isVip === 2) {
-      result = result.filter((u: any) => !(u.vip || u.is_vip || u.isVip));
-    }
-
-    // Фильтрация: 1 уровень
-    if (req.body?.firstLevel) {
-      result = result.filter((u: any) => u.firstLevelUnlocked);
-    }
-
-    // Фильтрация: полная версия
-    if (req.body?.fullGame) {
-      result = result.filter((u: any) => u.allLevelsUnlocked);
-    }
-
-        // Сортировка участников: от свежих к старым
-    result.sort((a: any, b: any) => {
-      const timeA = a.registrationDate ? new Date(a.registrationDate).getTime() : (a.lastActivityDate ? new Date(a.lastActivityDate).getTime() : 0);
-      const timeB = b.registrationDate ? new Date(b.registrationDate).getTime() : (b.lastActivityDate ? new Date(b.lastActivityDate).getTime() : 0);
-      return timeB - timeA;
+    // Разблокируем все уровни
+    const updatedUser = await storage.updateUser(userId, {
+      allLevelsUnlocked: true,
     });
 
-    res.json(result);
+    console.log("[ADMIN] User levels unlocked, updated user:", updatedUser);
+
+    // Создаем запись об активности
+    await storage.createActivity({
+      userId,
+      type: "admin_action",
+      description: "Администратор разблокировал все уровни",
+      pointsEarned: 0,
+      coinsEarned: 0,
+    });
+
+    return res.json({
+      success: true,
+      message: "Все уровни разблокированы",
+      user: updatedUser,
+    });
   } catch (error) {
-    console.error("Admin persons error:", error);
-    return res.status(500).json({ error: "Failed to fetch persons" });
+    console.error("Admin unlock levels error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Внутренняя ошибка сервера",
+    });
   }
 });
 
-// Рассылки
-adminRouter.get("/mailings/:token", async (req: Request, res: Response) => {
+// Сбросить пользователя до 1 уровня
+adminRouter.post("/users/:userId/reset-to-level1", async (req, res) => {
   try {
-    const allMailings = await db.select().from(mailings);
-    const allMessages = await db.select().from(mailing_messages);
+    const userId = req.params.userId;
+    console.log("[ADMIN] Resetting user to level 1, user ID:", userId);
 
-    const result = allMailings.map((m: any) => ({
-      ...m,
-      messages: allMessages.filter((msg: any) => msg.mailing_id === m.id),
-      users: []
-    }));
+    // Получаем пользователя
+    const user = await storage.getUserByTelegramId(userId);
 
-    return res.json(result);
+    if (!user) {
+      console.log("[ADMIN] User not found:", userId);
+      return res.status(404).json({
+        success: false,
+        message: "Пользователь не найден",
+      });
+    }
+
+    // Сбрасываем пользователя до уровня 1
+    const updatedUser = await storage.updateUser(userId, {
+      level: 1,
+      allLevelsUnlocked: false,
+    });
+
+    console.log("[ADMIN] User reset to level 1, updated user:", updatedUser);
+
+    // Создаем запись об активности
+    await storage.createActivity({
+      userId,
+      type: "admin_action",
+      description: "Администратор сбросил пользователя до 1 уровня",
+      pointsEarned: 0,
+      coinsEarned: 0,
+    });
+
+    return res.json({
+      success: true,
+      message: "Пользователь сброшен до 1 уровня",
+      user: updatedUser,
+    });
   } catch (error) {
-    console.error("Admin mailings error:", error);
-    return res.status(500).json({ error: "Failed to fetch mailings" });
+    console.error("Admin reset to level 1 error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Внутренняя ошибка сервера",
+    });
+  }
+});
+
+// Заблокировать/разблокировать пользователя
+adminRouter.post("/users/:userId/toggle-block", async (req, res) => {
+  try {
+    const userId = req.params.userId;
+    const { blocked } = req.body;
+
+    console.log(
+      "[ADMIN] Toggle block for user ID:",
+      userId,
+      "block status:",
+      blocked,
+    );
+
+    // Получаем пользователя
+    const user = await storage.getUserByTelegramId(userId);
+
+    if (!user) {
+      console.log("[ADMIN] User not found:", userId);
+      return res.status(404).json({
+        success: false,
+        message: "Пользователь не найден",
+      });
+    }
+
+    // Блокируем/разблокируем пользователя
+    const updatedUser = await storage.updateUser(userId, {
+      is_blocked: blocked,
+    });
+
+    console.log(
+      "[ADMIN] User block status updated to:",
+      blocked,
+      "updated user:",
+      updatedUser,
+    );
+
+    // Создаем запись об активности
+    await storage.createActivity({
+      userId,
+      type: "admin_action",
+      description: blocked
+        ? "Администратор заблокировал пользователя"
+        : "Администратор разблокировал пользователя",
+      pointsEarned: 0,
+      coinsEarned: 0,
+    });
+
+    return res.json({
+      success: true,
+      blocked: blocked,
+      message: blocked
+        ? "Пользователь заблокирован"
+        : "Пользователь разблокирован",
+      user: updatedUser,
+    });
+  } catch (error) {
+    console.error("Admin toggle block error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Внутренняя ошибка сервера",
+    });
+  }
+});
+
+// Grant access to first level tasks
+adminRouter.post("/users/:userId/first-level-access", async (req, res) => {
+  try {
+    const userId = req.params.userId;
+    console.log("[ADMIN] Granting first level access for user ID:", userId);
+
+    // Get user
+    const user = await storage.getUserByTelegramId(userId);
+    if (!user) {
+      console.log("[ADMIN] User not found:", userId);
+      return res.status(404).json({
+        success: false,
+        message: "Пользователь не найден",
+      });
+    }
+
+    // User data already available from previous getUserByTelegramId call
+    if (!user) {
+      return res.status(404).json({ message: "Пользователь не найден" });
+    }
+
+    // Update user with first level access and add 100 coins
+    const updatedUser = await storage.updateUser(userId, {
+      level: 1, 
+      days_completed: 0,
+      allLevelsUnlocked: false,
+      coins: (user?.coins || 0) + 100 // Add 100 coins to current balance
+    });
+
+    console.log("[ADMIN] First level access granted, updated user:", updatedUser);
+
+    // Create activity record
+    await storage.createActivity({
+      userId,
+      type: "admin_action",
+      description: "Администратор предоставил доступ к первому уровню (+100 монет)",
+      pointsEarned: 0,
+      coinsEarned: 100,
+    });
+
+    return res.json({
+      success: true,
+      message: "Доступ к первому уровню предоставлен",
+      user: updatedUser,
+    });
+  } catch (error) {
+    console.error("Admin first level access error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Внутренняя ошибка сервера",
+    });
   }
 });
 

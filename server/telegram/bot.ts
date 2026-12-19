@@ -157,7 +157,7 @@ class TelegramBot {
         const username = ctx.from?.username || '';
         if (!userId) return;
 
-        const webUrl = 'https://bog-distsipliny.ru/game?auth_tg_id=' + userId + '&username=' + encodeURIComponent(username);
+        const webUrl = 'https://bog-distsipliny.ru/gamegame?auth_tg_id=' + userId + '&username=' + encodeURIComponent(username);
 
         await ctx.reply(
           '🎮 *Веб-версия «Бог Дисциплины»*\n\nНажмите кнопку ниже, чтобы открыть игру в браузере под вашим аккаунтом:',
@@ -181,7 +181,7 @@ class TelegramBot {
         const username = ctx.from?.username || '';
         if (!userId) return;
 
-        const webUrl = 'https://bog-distsipliny.ru/game?auth_tg_id=' + userId + '&username=' + encodeURIComponent(username);
+        const webUrl = 'https://bog-distsipliny.ru/gamegame?auth_tg_id=' + userId + '&username=' + encodeURIComponent(username);
 
         await ctx.reply(
           '🎮 *Веб-версия «Бог Дисциплины»*\n\nНажмите кнопку ниже, чтобы открыть игру в браузере под вашим аккаунтом:',
@@ -400,8 +400,7 @@ class TelegramBot {
 
       const bottomBar = Markup.keyboard([
         [Markup.button.webApp('🎮 Войти в игру', webAppUrl)],
-        ['👤 Мой профиль', '⚔️ Мои дуэли'],
-        ['🌐 Открыть в браузере']
+        ['👤 Мой профиль', '⚔️ Мои дуэли']
       ]).resize();
 
         await ctx.reply('Меню быстрого доступа готово к работе ⬇️', bottomBar);

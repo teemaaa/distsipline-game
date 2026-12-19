@@ -16,6 +16,7 @@ import { Plus, Filter, CheckCircle2, Clock, Calendar, Coins, CreditCard } from "
 import {Duel, Task} from "@shared/schema";
 import {Alert} from "@/components/ui/alert.tsx";
 import DuelsList from "@/components/tasks/DuelsList.tsx";
+import { PokemonIncubator } from '@/components/incubator/PokemonIncubator';
 
 export default function TasksPage() {
   const { user, isLoading: isUserLoading, refetchUser } = useUser();
@@ -50,7 +51,7 @@ export default function TasksPage() {
   useEffect(() => {
     if (!user) return;
     const demoDays = Number(user.first_level_demo_days ?? 0);
-    const isTrialExpired = +user.level >= 1 && demoDays <= 0 && !user.allLevelsUnlocked;
+    const isTrialExpired = +user.level === 1 && demoDays <= 0 && !user.allLevelsUnlocked;
     if (+user.level === 0 || isTrialExpired) {
       setIsFirstLevelPurchaseOpen(true);
     }
@@ -63,7 +64,7 @@ export default function TasksPage() {
       return;
     }
     const demoDays = Number(user.first_level_demo_days ?? 0);
-    const isTrialExpired = +user.level >= 1 && demoDays <= 0 && !user.allLevelsUnlocked;
+    const isTrialExpired = +user.level === 1 && demoDays <= 0 && !user.allLevelsUnlocked;
     if (isTrialExpired) {
       setIsFirstLevelPurchaseOpen(true);
       return;
@@ -84,6 +85,16 @@ export default function TasksPage() {
           }}
         />
       )}
+
+      {/* Инкубатор покемона */}
+      {user && (
+        <PokemonIncubator
+          level={Number(user.level ?? 0)}
+          completedToday={tasks.filter((t) => t.status === "completed" || (t as any).completed).length}
+          totalToday={tasks.length}
+        />
+      )}
+      
       <div className="flex gap-2 mb-3">
         <Button onClick={() => setCurrentTab('tasks')} variant={currentTab === 'tasks' ? 'secondary' : 'outline'} >
           Задачи

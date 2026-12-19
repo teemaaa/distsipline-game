@@ -17,13 +17,17 @@ if (!process.env.DATABASE_URL) {
   );
 }
 
-export const pool = new Pool({
-  user: process.env.DATABASE_USER,
-  host: process.env.DATABASE_HOST,
-  database: process.env.DATABASE,
-  password: process.env.DATABASE_PASSWORD,
-  port: 5432,
-});
+export const pool = new Pool(
+  process.env.DATABASE_URL
+    ? { connectionString: process.env.DATABASE_URL }
+    : {
+        user: process.env.DATABASE_USER,
+        host: process.env.DATABASE_HOST,
+        database: process.env.DATABASE,
+        password: process.env.DATABASE_PASSWORD,
+        port: parseInt(process.env.DATABASE_PORT || "5432"),
+      }
+);
 
 export const db = drizzle({ client: pool, schema });
 

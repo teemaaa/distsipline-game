@@ -100,3 +100,50 @@
     @apply w-full max-w-md sm:max-w-lg md:max-w-xl mx-auto;
   }
 }
+
+@keyframes petFloat {
+
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+
+  50% {
+    transform: translateY(-8px) rotate(-1deg);
+  }
+}
+
+@keyframes bubbleRise {
+  0% {
+    transform: translateY(120px) translateX(0) scale(0.6);
+    opacity: 0;
+  }
+
+  20% {
+    opacity: 0.75;
+    transform: translateY(90px) translateX(3px) scale(0.85);
+  }
+
+  60% {
+    transform: translateY(40px) translateX(-3px) scale(1);
+    opacity: 0.75;
+  }
+
+  100% {
+    transform: translateY(-10px) translateX(2px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.animate-pet-float {
+  animation: petFloat 3.8s ease-in-out infinite;
+}
+
+.capsule-bubble {
+  position: absolute;
+  bottom: 12%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.95), rgba(6, 182, 212, 0.25));
+  box-shadow: 0 0 4px rgba(6, 182, 212, 0.4);
+  animation: bubbleRise infinite ease-in;
+}

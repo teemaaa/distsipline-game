@@ -261,7 +261,7 @@ export default function LevelProgressCard({ user, refetchUser }: LevelProgressCa
                 //
                 // if (resetResponse.ok) {
                 //   // Показываем модальное окно после сброса
-                // setIsLevelResetModalOpen(true); // Отключен ложный показ модалки сброса
+                setIsLevelResetModalOpen(true);
                 setResetLoading(false);
                 // toast({
                 //   title: "Прогресс сброшен",
@@ -393,8 +393,8 @@ export default function LevelProgressCard({ user, refetchUser }: LevelProgressCa
       <LevelCompletionModal
         isOpen={isLevelCompletionModalOpen}
         onClose={handleCloseModal}
-        currentLevel={currentLevel}
-        nextLevel={nextLevel}
+        currentLevel={currentLevel - 1}
+        nextLevel={nextLevel - 1}
         levelPrice={nextLevelPrice}
         onOpenShop={handleOpenShop}
       />
